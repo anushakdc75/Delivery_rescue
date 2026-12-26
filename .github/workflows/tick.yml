@@ -1,0 +1,14 @@
+# Reminders, NDR polling and delivery checks on serverless hosts.
+# Needs repo secrets APP_URL and CRON_SECRET. GitHub may delay scheduled runs by several minutes.
+name: tick
+on:
+  schedule: [{ cron: "*/10 * * * *" }]
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - env: { APP_URL: "${{ secrets.APP_URL }}", CRON_SECRET: "${{ secrets.CRON_SECRET }}" }
+        run: |
+          [ -z "$APP_URL" ] && exit 0
+          curl -fsS -m 90 -X POST "$APP_URL/api/internal/tick" -H "Authorization: Bearer $CRON_SECRET"

@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dellivery Rescue: NDR desk</title><link rel="stylesheet" href="/static/app.css"></head><body>
+<header><h1>Dellivery Rescue: NDR desk</h1><div id="who" class="note"></div></header>
+<div id="error" class="error" role="alert" hidden></div>
+<section id="login" style="max-width:460px;margin:40px auto">
+<h2>Sign in</h2><p class="note">Use the operations token, or a TMS key to see only that account's shipments.</p>
+<form id="loginForm" class="row"><input id="token" type="password" aria-label="Token" autocomplete="off" required><button class="primary">Sign in</button></form></section>
+<div id="desk" hidden>
+<div class="tally" id="tally"></div>
+<div class="filters">
+<input id="q" placeholder="Search AWB" aria-label="Search AWB">
+<select id="state" aria-label="State"><option value="">All states</option><option>awaiting_intent</option><option>awaiting_day</option><option>awaiting_address</option><option>confirming</option><option>resolved</option><option>human</option><option>closed_abuse</option><option>opted_out</option></select>
+<select id="reason" aria-label="Reason"><option value="">All reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>COD_NOT_READY</option><option>CUSTOMER_REFUSED</option><option>FUTURE_DELIVERY_REQUESTED</option></select>
+<select id="language" aria-label="Language"><option value="">All languages</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option><option value="ta">Tamil</option></select>
+<label><input type="checkbox" id="needs_human"> Needs a person</label>
+<button id="ingest">Contact next 10 open NDRs</button><button id="out">Sign out</button></div>
+<main><section><div class="scroll"><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Language</th><th>State</th></tr></thead><tbody id="rows"></tbody></table></div><p class="note" id="count"></p></section>
+<section><h2 id="title">No shipment selected</h2><p class="note" id="sub">Choose a row to read the conversation.</p>
+<div id="detail" hidden><div class="chat" id="chat" aria-live="polite"></div>
+<form id="replyForm" class="row"><input id="reply" aria-label="Message to customer" placeholder="Message the customer"><button class="primary">Send</button></form>
+<div class="row"><button id="take">Take over</button><button id="release">Return to agent</button><a id="custlink" target="_blank" rel="noopener">Open customer chat</a></div>
+<h2 style="margin-top:16px">Timeline</h2><ol id="events"></ol></div></section></main></div>
+<script src="/static/ops.js"></script></body></html>

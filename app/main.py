@@ -1,0 +1,306 @@
+"""HTTP surface. The two /api/eval routes keep the assessment's exact contract."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import statistics
+from contextlib import asynccontextmanager
+from datetime import datetime
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import service
+from .config import ROOT, env, flag
+from .nlu import PROMISE
+from .security import is_admin, logger, mask_text, tenant_id
+from .store import Conflict
+from .tms import TMSClient, TMSError
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async def loop():
+        while True:
+            await asyncio.sleep(60)
+            try:
+                if env("TMS_API_KEY"):
+                    await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5")))
+                await service.tick()
+            except Exception as e:  # keep the scheduler alive
+                logger().error("scheduler error: %s", type(e).__name__)
+
+    service.store()
+    task = None if env("VERCEL") or flag("DISABLE_SCHEDULER") else asyncio.create_task(loop())
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="Dellivery Rescue", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+app.mount("/static", StaticFiles(directory=ROOT / "web"), name="static")
+
+
+@app.middleware("http")
+async def secure_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.update({"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
+                             "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+                             "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"})
+    return response
+
+
+@app.exception_handler(service.NotFound)
+async def not_found(request, exc):
+    return _json(404, "Not found")
+
+
+@app.exception_handler(TMSError)
+async def tms_failed(request, exc):
+    return _json(502, "TMS unavailable or rejected the request")
+
+
+@app.exception_handler(Conflict)
+async def conflicted(request, exc):
+    return _json(409, "Conversation changed concurrently; retry")
+
+
+def _json(status: int, detail: str):
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+class Start(BaseModel):
+    awb: str = Field(min_length=4, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    tms_api_key: str = Field(min_length=8, max_length=300, pattern=r"^[!-~]+$")
+
+
+class Text(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class Ingest(BaseModel):
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+def eval_enabled():
+    if not flag("ENABLE_EVAL_ENDPOINTS"):
+        raise HTTPException(404)
+
+
+def replies(texts: list[str]) -> list[dict]:
+    return [{"text": t} for t in texts]
+
+
+@app.post("/api/eval/conversations", dependencies=[Depends(eval_enabled)])
+async def eval_start(body: Start):
+    c, first = await service.start(body.tms_api_key, body.awb)
+    return {"conversation_id": c["id"], "messages": replies(first)}
+
+
+@app.post("/api/eval/conversations/{conversation_id}/messages", dependencies=[Depends(eval_enabled)])
+async def eval_message(conversation_id: str, body: Text):
+    return {"messages": replies(await service.customer_message(conversation_id, body.text))}
+
+
+# ---- customer web chat: the unguessable token is the credential ----
+def chat_cid(token: str) -> str:
+    found = service.store().get("chat", "", token)
+    if not found:
+        raise HTTPException(404)
+    return found[0]["cid"]
+
+
+@app.get("/api/chat/{token}")
+async def chat_history(token: str):
+    _, c, _ = service.load(chat_cid(token))
+    return {"brand": c["brand"], "awb": c["awb"], "messages": c["messages"]}
+
+
+@app.post("/api/chat/{token}")
+async def chat_send(token: str, body: Text):
+    return {"messages": replies(await service.customer_message(chat_cid(token), body.text))}
+
+
+# ---- operations console ----
+async def operator(authorization: str = Header(default="")) -> dict:
+    """Admin token sees every tenant. A TMS key sees only its own tenant."""
+    token = authorization.removeprefix("Bearer ").strip()
+    if not token or not token.isascii():
+        raise HTTPException(401, "Sign in required")
+    if is_admin(token):
+        return {"tenant": None, "who": "admin", "key": env("TMS_API_KEY")}
+    tenant = tenant_id(token)
+    if not service.store().get("operator", tenant, "verified"):
+        try:  # a TMS key is only a login if the TMS itself accepts it
+            async with TMSClient(token, service.store(), max_attempts=3) as tms:
+                await tms.ndr_page(1, per_page=1)
+        except TMSError as e:
+            raise HTTPException(401 if e.status in (401, 403) else 502, "Could not verify this key")
+        service.store().put("operator", tenant, "verified", {"at": "ok"})
+    return {"tenant": tenant, "who": f"tenant:{tenant[:8]}", "key": token}
+
+
+def owned(cid: str, op: dict) -> tuple[str, dict]:
+    tenant, c, _ = service.load(cid)
+    if op["tenant"] not in (None, tenant):
+        raise HTTPException(404, "Not found")
+    return tenant, c
+
+
+def audit(tenant: str, awb: str, op: dict, action: str):
+    service.store().event(tenant, awb, "audit", actor=op["who"], action=action)
+
+
+def row(c: dict) -> dict:
+    keys = ("id", "awb", "brand", "reason", "language", "state", "needs_human", "outcome", "reminded",
+            "delivery_verified", "created_at", "resolved_at")
+    return {k: c[k] for k in keys}
+
+
+@app.get("/api/ops/conversations")
+async def ops_list(state: str = "", reason: str = "", language: str = "", brand: str = "", q: str = "",
+                   needs_human: bool = False, offset: int = 0, limit: int = 50, op: dict = Depends(operator)):
+    rows = [row(c) for _, _, c in service.store().list("conv", op["tenant"])]
+    for name, value in (("state", state), ("reason", reason), ("language", language), ("brand", brand)):
+        if value:
+            rows = [r for r in rows if r[name] == value]
+    if q:
+        rows = [r for r in rows if q.lower() in r["awb"].lower()]
+    if needs_human:
+        rows = [r for r in rows if r["needs_human"]]
+    rows.sort(key=lambda r: r["created_at"], reverse=True)
+    offset, limit = max(offset, 0), max(1, min(limit, 200))
+    return {"total": len(rows), "items": rows[offset:offset + limit]}
+
+
+@app.get("/api/ops/conversations/{cid}")
+async def ops_view(cid: str, op: dict = Depends(operator)):
+    tenant, c = owned(cid, op)
+    audit(tenant, c["awb"], op, "view_conversation")
+    return {**row(c), "messages": c["messages"], "chat_url": f"/chat#{c['chat_token']}",
+            "timeline": service.store().events(tenant, c["awb"])}
+
+
+@app.post("/api/ops/conversations/{cid}/takeover")
+async def takeover(cid: str, op: dict = Depends(operator)):
+    tenant, c = owned(cid, op)
+    if c["state"] == "opted_out":
+        raise HTTPException(409, "Customer opted out")
+    async with service.lock_for(cid):
+        service.change(cid, lambda t, x: x.update(state="human", needs_human=True, pending=None))
+    audit(tenant, c["awb"], op, "takeover")
+    return {"state": "human"}
+
+
+@app.post("/api/ops/conversations/{cid}/release")
+async def release(cid: str, op: dict = Depends(operator)):
+    tenant, c = owned(cid, op)
+    if c["state"] != "human":
+        raise HTTPException(409, "Not under human takeover")
+    async with service.lock_for(cid):
+        service.change(cid, lambda t, x: x.update(state="awaiting_intent", needs_human=False, strikes=0))
+    audit(tenant, c["awb"], op, "release")
+    return {"state": "awaiting_intent"}
+
+
+@app.post("/api/ops/conversations/{cid}/messages")
+async def ops_send(cid: str, body: Text, op: dict = Depends(operator)):
+    tenant, c = owned(cid, op)
+    if c["state"] != "human":
+        raise HTTPException(409, "Take over the conversation first")
+    if PROMISE.search(body.text):
+        raise HTTPException(422, "Messages may not mention refunds, discounts or free delivery")
+    async with service.lock_for(cid):
+        service.change(cid, lambda t, x: x["messages"].append(service.message("operator", body.text)))
+    audit(tenant, c["awb"], op, "operator_message")
+    return {"sent": True}
+
+
+@app.get("/api/ops/shipments/{awb}/timeline")
+async def ops_timeline(awb: str, op: dict = Depends(operator)):
+    tenants = [op["tenant"]] if op["tenant"] else sorted({t for t, _, c in service.store().list("conv") if c["awb"] == awb})
+    return {"awb": awb, "events": [e for t in tenants for e in service.store().events(t, awb)]}
+
+
+@app.post("/api/ops/ingest")
+async def ops_ingest(body: Ingest, op: dict = Depends(operator)):
+    if not op["key"]:
+        raise HTTPException(409, "Set TMS_API_KEY or sign in with a TMS key to poll NDRs")
+    return await service.ingest(op["key"], body.limit)
+
+
+@app.get("/api/ops/metrics")
+async def metrics(op: dict = Depends(operator)):
+    cs = [c for _, _, c in service.store().list("conv", op["tenant"])]
+    contacted = [c for c in cs if c["messages"]]
+    resolved = [c for c in cs if c["outcome"]]
+    rescued = sum(c["delivery_verified"] for c in cs)
+    times = [(datetime.fromisoformat(c["resolved_at"]) - datetime.fromisoformat(c["created_at"])).total_seconds()
+             for c in resolved]
+    tokens_in, tokens_out = sum(c["llm_in"] for c in cs), sum(c["llm_out"] for c in cs)
+    price_in, price_out = env("LLM_INR_PER_MTOK_INPUT"), env("LLM_INR_PER_MTOK_OUTPUT")
+    cost = 0.0 if not tokens_in else (
+        (tokens_in * float(price_in) + tokens_out * float(price_out)) / 1e6 if price_in and price_out else None)
+    outcomes: dict = {}
+    for c in resolved:
+        outcomes[c["outcome"]["type"]] = outcomes.get(c["outcome"]["type"], 0) + 1
+    return {"contacted": len(contacted),
+            "replied": sum(any(m["role"] == "customer" for m in c["messages"]) for c in cs),
+            "resolved": len(resolved), "outcomes": outcomes, "rescued": rescued,
+            "rescued_pct": round(100 * rescued / len(contacted), 1) if contacted else 0.0,
+            "needs_human": sum(c["needs_human"] for c in cs),
+            "opted_out": sum(c["state"] == "opted_out" for c in cs),
+            "median_seconds_to_resolve": round(statistics.median(times), 1) if times else None,
+            "llm_cost_inr": cost,
+            "llm_cost_per_rescued_inr": round(cost / rescued, 4) if rescued and cost is not None else None}
+
+
+# ---- ingress: TMS webhook and scheduler ----
+@app.post("/api/webhooks/ndr")
+async def webhook(request: Request, token: str = ""):
+    secret, key = env("WEBHOOK_SECRET"), env("TMS_API_KEY")
+    given = token or request.headers.get("X-Webhook-Secret", "")
+    if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+        raise HTTPException(401, "Invalid webhook credential")
+    if not key:
+        raise HTTPException(503, "TMS_API_KEY is not configured")
+    try:
+        payload = await request.json()
+        for name in ("data", "ndr", "event"):
+            if isinstance(payload.get(name), dict):
+                payload = payload[name]
+        awb = Start(awb=str(payload["awb"]), tms_api_key=key).awb
+    except (ValueError, KeyError, AttributeError, json.JSONDecodeError):
+        raise HTTPException(400, "Payload has no valid awb")
+    await service.start(key, awb)  # re-read from the TMS; the payload is not trusted
+    return {"accepted": True}
+
+
+@app.api_route("/api/internal/tick", methods=["GET", "POST"])
+async def run_tick(authorization: str = Header(default="")):
+    secret = env("CRON_SECRET")
+    if not secret or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(401)
+    ingested = await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5"))) if env("TMS_API_KEY") else {}
+    return {**await service.tick(), **ingested}
+
+
+@app.get("/health")
+async def health():
+    service.store().get("ref", "", "health")
+    return {"status": "ok", "service": "dellivery-rescue", "eval_endpoints": flag("ENABLE_EVAL_ENDPOINTS")}
+
+
+@app.get("/")
+async def console():
+    return FileResponse(ROOT / "web" / "index.html")
+
+
+@app.get("/chat")
+async def chat_page():
+    return FileResponse(ROOT / "web" / "chat.html")
