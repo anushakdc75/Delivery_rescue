@@ -1,4 +1,9 @@
 {
-  "functions": { "api/index.py": { "maxDuration": 60, "includeFiles": "{app,web,config}/**" } },
-  "rewrites": [{ "source": "/(.*)", "destination": "/api/index" }]
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app/main.py": {
+      "maxDuration": 60,
+      "includeFiles": "{app,web,config}/**"
+    }
+  }
 }
