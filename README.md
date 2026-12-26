@@ -1,59 +1,75 @@
 # Dellivery Rescue
 
-A multilingual NDR recovery agent. It reads failed-delivery events from the TMS, talks to the customer on a web chat in English, Hindi, Hinglish or Tamil, writes the confirmed outcome back exactly once, and gives the NDR desk a console with takeover.
+A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through web chat in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover.
 
-**Status:** tested against an in-process mock TMS and PostgreSQL. **Not yet verified against the live sandbox or deployed.** See [Unfinished](#unfinished).
+## Project status
 
-## Quick start (no network or keys needed)
+Local tests: **56 passed, 1 skipped** against the local test environment. This does not establish live TMS integration or production readiness.
+
+## Quick start
 
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python -m venv .venv
 pip install -r requirements-dev.txt
-python scripts/dev_mock.py      # http://127.0.0.1:8000, token dev-admin
+python scripts/dev_mock.py
+```
+
+Open http://127.0.0.1:8000.
+
+The local mock uses the development admin token `dev-admin`. Never use this token in production.
+
+Run tests:
+
+```bash
 python -m pytest -q
 ```
 
 ## Evaluator API
 
-Enable with `ENABLE_EVAL_ENDPOINTS=true`.
+Set `ENABLE_EVAL_ENDPOINTS=true` to expose:
 
-- `POST /api/eval/conversations` with `{"awb","tms_api_key"}` returns `{"conversation_id","messages":[{"text"}]}`
-- `POST /api/eval/conversations/{id}/messages` with `{"text"}` returns `{"messages":[{"text"}]}` after any TMS write has finished
+- `POST /api/eval/conversations`
+- `POST /api/eval/conversations/{conversation_id}/messages`
 
-One conversation exists per NDR: starting it again returns the same id. An opted-out customer gets `messages: []`.
+The first endpoint accepts an AWB and TMS API key. The second accepts a customer message.
 
-## How a conversation works
+## Conversation workflow
 
-1. Greeting that matches the failure reason, in the customer's preferred language.
-2. Collect a day and slot, a corrected address (house number, landmark, serviceable pincode), prepaid, or return.
-3. Read it back. **Nothing is written until the customer clearly agrees.** STOP is the only exception.
-4. Write once, confirm, and log it on the shipment timeline.
-5. No reply: one reminder, then hand to the desk. Abuse: close politely, no write.
+1. Greet the customer based on the delivery failure reason.
+2. Collect a valid rescheduling slot, corrected address, landmark, prepaid outcome or return preference.
+3. Confirm the proposed action with the customer.
+4. Write the confirmed outcome to the TMS with idempotency protection.
+5. Provide a clear confirmation and update the shipment timeline.
+6. Send one reminder when applicable, and escalate unresolved cases to operations.
 
-## Sample evaluation
+STOP requests and abusive interactions must be handled safely.
 
-```bash
-python eval/run_eval.py path/to/sample_conversations.jsonl
-```
+## Evaluation
 
-Result on the 300 supplied samples, LLM disabled, mock TMS, clock pinned to a Monday: **300/300** expected TMS outcomes (`eval/report.json`). The rules were written with these samples in view and they are highly templated, so **this is not an estimate of accuracy on unseen customers**. Hand-written probes outside the samples found real misses (see [docs/TESTING.md](docs/TESTING.md)).
+The archived evaluation report records 300/300 expected outcomes with the LLM disabled and a mock TMS.
 
-## Documents
+Important: the underlying 300-case dataset is not included in this repository. The score was obtained using templated cases available during development and must not be treated as evidence of accuracy on unseen customers.
 
-[Architecture](ARCHITECTURE.md), [Discovery](docs/discovery.md), [Threat model](docs/THREAT_MODEL.md), [Testing](docs/TESTING.md), [Deployment](docs/DEPLOYMENT.md), [Walkthrough](docs/WALKTHROUGH.md)
+## Documentation
 
-## Unfinished
+- Architecture: `ARCHITECTURE.md`
+- Discovery: `docs/discovery.md`
+- Threat model: `docs/THREAT_MODEL.md`
+- Testing: `docs/TESTING.md`
+- Deployment: `docs/DEPLOYMENT.md`
+- Walkthrough: `docs/WALKTHROUGH.md`
 
-- Live sandbox verification: response shapes are assumed (`scripts/smoke_live.py` checks them).
-- No public deployment yet.
-- LLM fallback is tested with a fake only; never run against the real API. ₹ cost per rescue is therefore unmeasured, and channel and hosting costs are not counted.
-- Customer channel is a web chat with no push delivery: someone must send the customer the chat link, and reminders appear only inside the chat. No WhatsApp, Telegram or SMS.
-- The 30-minute contact target depends on the poller or webhook running; it has not been measured, and polling 2,000 events at 28 calls/minute competes with conversation traffic on the same key.
-- Brand config covers allowed actions and languages; `tone` is stored but not applied.
-- No voice call bonus.
-- Ops auth is shared tokens, not per-user accounts or MFA.
-- No data retention or deletion job, no key rotation.
-- No load test. Lists and metrics decrypt every conversation, which will not scale past a pilot.
+## Remaining verification and limitations
+
+- Live TMS sandbox integration has not yet been verified.
+- Production deployment has not yet been completed.
+- PostgreSQL production configuration still needs verification.
+- The customer interface is web chat only; WhatsApp, SMS and voice are not implemented.
+- Reminder delivery depends on scheduled polling or webhook execution.
+- Brand tone configuration is not fully applied.
+- Real LLM API behaviour and cost per rescued shipment are unverified.
+- Operations authentication uses shared credentials rather than individual accounts and MFA.
+- Load testing and data-retention/deletion procedures remain to be completed.
 
 ## License
 
