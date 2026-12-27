@@ -15,7 +15,7 @@ from .store import Conflict, Store
 from .tms import TMSClient, TMSError
 from .voice import place_no_reply_call, voice_enabled
 from .sms import send_chat_link, sms_enabled
-from .whatsapp import send_template_invitation, whatsapp_enabled
+from .whatsapp import send_template_invitation, whatsapp_enabled, normalize_phone
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -103,7 +103,7 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     s.insert("ref", "", cid, {"tenant": tenant})
     s.insert("chat", "", c["chat_token"], {"cid": cid})
     if c.get("customer_phone") and not s.get("optout", tenant, contact):
-        s.put("whatsapp_contact", "", contact, {"cid": cid, "tenant": tenant})
+        s.put("whatsapp_contact", "", normalize_phone(c["customer_phone"]), {"cid": cid, "tenant": tenant})
     s.event(tenant, awb, "conversation_started" if first else "suppressed_opted_out",
             reason=c["reason"], conversation=cid)
     if first and c.get("customer_phone") and sms_enabled() and not s.get("optout", tenant, contact):
