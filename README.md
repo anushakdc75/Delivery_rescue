@@ -70,9 +70,9 @@ On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 2
 
 ## Known limitations
 
-- Customer channel is web chat only, and nothing sends the customer the link. Reminders appear only inside the chat.
+- Customer channels: secure web chat plus an optional Telegram Bot API webhook. Telegram requires bot credentials, webhook registration, and a per-shipment deep link shared with the customer; the bot cannot initiate a private chat before the customer starts it.
 - Delivery-instruction requests (office, guard, neighbour) and "already paid" go to a person; the TMS has no field for them.
-- Exotel voice and SMS adapters exist but are disabled, untested and have never run against Exotel. Conversational voice also needs a WebSocket bot endpoint that does not exist.
+- Outbound voice supports optional Twilio speech Gather callbacks (requires Twilio credentials, a voice-enabled caller ID, public callback URL and webhook secret) or an Exotel Flow adapter. Neither provider is live-tested without account credentials; Exotel conversational voice still depends on a configured provider Voicebot/Stream flow.
 - The LLM fallback has never run against the real API, so model cost per rescue is unmeasured.
 - Operations login uses shared tokens. No per-user accounts, MFA, rate limiting on login or chat, retention job or key rotation.
 - No load test. Lists and metrics decrypt every conversation.
