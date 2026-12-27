@@ -15,15 +15,17 @@ python scripts/smoke_live.py [--app-url https://your-app]     # needs internet; 
 | `test_security.py` | auth, tenant isolation, encryption at rest, redaction, LLM payload |
 | `test_postgres.py` | store contract on PostgreSQL |
 
+`test_completion.py` covers STOP across shipments, unsupported requests, next week, rejected pincodes, native-script greetings, brand configuration and TMS limits. `test_eval.py` runs the harness.
+
 ## Results (27 Dec 2026)
-- `pytest`: 56 passed, 1 skipped (PostgreSQL test without a URL).
-- PostgreSQL (embedded server): store test passed; 49 flow and recovery tests passed (restart test excluded, it is SQLite-specific).
-- Samples: 300/300 (see the caveat in the README).
-- Browser check: console sign-in, takeover, reply and customer chat STOP at 390 px, no console errors.
-- `smoke_live.py`: rehearsed against the mock only. **Not run against the real sandbox.**
-- Not tested: real LLM API, Docker build, Vercel build, GitHub workflows, load.
+- `pytest`: 105 passed, 1 skipped (`test_postgres.py` without `TEST_DATABASE_URL`).
+- Pilot samples: outcomes 300/300, language 261/265, incorrect writes 0/300. Seen during development.
+- Synthetic fixture: 12/12. Smoke test only.
+- Not tested: real LLM API, Docker build, live voice, load. No linter is configured.
+- Not re-run for these changes: the hosted TMS workflows and the deployed app.
 
-## Misses found by probing phrases outside the samples
-Fixed, with tests: "yes but not tomorrow" confirmed the booking; "I am free tomorrow" read as asking for something free; "cancel nahi karna" read as cancel; "mat bhejo message" not treated as STOP.
+## For a genuine accuracy number
+Collect conversations nobody writing the rules has seen, in all four languages, with outcome labels in the same JSONL format, run them once before any tuning, and report that first score.
 
-Still not understood (the agent asks again, then hands off after 3): "next week", "send it to my office instead", "leave it with the guard", "I already paid". Treat unseen-phrasing accuracy as unmeasured.
+## Misses found by probing
+Fixed, with tests: "yes but not tomorrow" confirmed a booking; "I am free tomorrow" read as a money request; STOP did not cover the customer's other shipment; "deliver to my office" booked without the instruction; a rejected pincode could be followed by a reschedule.

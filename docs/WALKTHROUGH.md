@@ -24,3 +24,28 @@ Do not claim a cause before reading the timeline. Note that the timeline stores 
 
 ## Trade-offs to be ready for
 Rules vs LLM; extra confirmation turn vs drop-off; handoff vs guessing; web chat vs WhatsApp; SQLite/PostgreSQL store vs a queue.
+
+## Five-minute demo
+| Time | Show | Say |
+|---|---|---|
+| 0:00 | Problem | 18% of COD orders fail first attempt; each RTO costs ₹150 to ₹200; the desk reaches about 35%. |
+| 0:40 | Console, "Contact next 10 open NDRs" (needs `TMS_API_KEY`, or sign in with a sandbox key) | Events are polled page by page within 30 calls a minute. |
+| 1:20 | A row, "Open customer chat": type "kal shaam", then "haan" | Nothing is written until the read-back is agreed. |
+| 2:20 | Another chat: "deliver to my office" | What the TMS cannot express goes to a person. |
+| 2:50 | Take over, reply, return to agent | The desk is in control; actions are on the timeline. |
+| 3:30 | STOP in a chat | No further messages, on any shipment for that number. |
+| 4:00 | `tests/test_recovery.py` | Lost response: check the timeline, then retry with the same key. |
+| 4:40 | Limitations | No link delivery, voice is mock, accuracy on unseen phrasing unmeasured. |
+
+Rehearse on the deployment first; do not demo a step you have not run there.
+
+## Short answers
+**Wrong reschedule.** See the role-play above. Order: what happened, from the timeline; fix for this customer; how many others could be affected; change and test; what you will measure.
+
+**Scoping.** Rules over an LLM for predictability, privacy and cost, at the price of unusual phrasing. An extra confirmation turn for safety, at the price of drop-off. Handoff over guessing, at the price of desk load. Web chat over WhatsApp, at the price of real reach.
+
+**Week one.** One or two brands, 10% of NDRs, a matched holdout. Reach within 30 minutes, reply rate by language, confirmation completion, handoff reasons, unconfirmed writes, delivery result of each re-attempt. Stop on any duplicate write or message after STOP.
+
+**Duplicate writes.** An intent row is saved before sending, unique per shipment, action and NDR attempt. Retries reuse one idempotency key. After a lost response, read the timeline; if unclear after retries, a person decides. It still relies on the TMS honouring the key.
+
+**Uncertain intent.** Ask again; agreement must be unambiguous; after repeated failure hand over. Guessing costs a courier run or a wrong return.

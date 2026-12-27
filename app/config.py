@@ -1,7 +1,6 @@
 """Runtime settings and the one clock the whole app uses (tests pin it)."""
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -31,8 +30,3 @@ def flag(name: str) -> bool:
 
 def tms_base() -> str:
     return env("TMS_BASE_URL", "https://d2fx6o52qv8n2b.cloudfront.net").rstrip("/")
-
-
-def brand_config(brand: str) -> dict:
-    data = json.loads((ROOT / "config" / "brands.json").read_text(encoding="utf-8"))
-    return {**data["default"], **data.get("brands", {}).get(brand, {})}

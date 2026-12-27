@@ -35,6 +35,16 @@ YES = re.compile(
     rf"^\s*(yes|yeah|yep|correct|confirm(ed)?|ok(ay)?|sure|right|haan?|ji|sahi|theek|thik|bilkul|"
     rf"(हाँ|हां|जी|ठीक|सही)(?![{DEV}])|(ஆம்|ஆமாம்|சரி)(?![{TAM}]))(?![a-z])", re.I)
 NO = re.compile(rf"^\s*(no|nope|not|wrong|nahin?|galat|(नहीं|गलत)(?![{DEV}])|(இல்லை|தவறு)(?![{TAM}]))(?![a-z])", re.I)
+PAID = re.compile(
+    r"\balready\s+(paid|made the payment)\b|\bi(\s+have|'ve)?\s+paid\b|payment\s+(is\s+)?(done|made)|"
+    r"\b(paise|payment)\s+(de|kar)\s*(diya|chuka)|(पैसे|भुगतान)\s*(पहले ही\s*)?(दे|कर)\s*(दिया|दिए|चुक)|"
+    r"(பணம்|கட்டணம்).{0,15}(செலுத்திவிட்டேன்|கட்டிவிட்டேன்|செலுத்தினேன்)", re.I)
+SPECIAL = re.compile(
+    r"\b(office|security|guard|watchman|neighbou?r|reception|padosi)\b|ऑफिस|दफ़्तर|गार्ड|पड़ोसी|அலுவலக|ஆபீஸ்|செக்யூரிட்டி|பக்கத்து வீட்ட", re.I)
+NEXT_WEEK = re.compile(
+    r"\b(next (week|month)|after (a|one|1) week|agle (hafte|week|mahine))\b|अगले (हफ़्ते|हफ्ते|सप्ताह|महीने)|அடுத்த (வாரம்|மாதம்)", re.I)
+
+
 AFFIRM = {"yes", "yeah", "yep", "correct", "confirm", "confirmed", "ok", "okay", "sure", "haan", "han", "ha", "sahi",
           "theek", "thik", "bilkul", "हाँ", "हां", "ठीक", "सही", "ஆம்", "ஆமாம்", "சரி"}
 FILLER = {"please", "pls", "it", "is", "that", "thats", "fine", "ji", "hai", "kar", "do", "karo", "kijiye", "thanks",
@@ -124,6 +134,9 @@ class Parsed:
     day: date | None = None
     slot: str | None = None
     cue: bool = False
+    paid: bool = False
+    special: bool = False
+    later: bool = False
 
     @property
     def actionable(self) -> bool:
@@ -139,7 +152,9 @@ def parse(text: str, today: date) -> Parsed:
         address=address, yes=bool(YES.search(text)), no=bool(NO.search(text)),
         day=None if address else parse_day(text, today),
         slot=None if address else next((s for s, p in SLOTS.items() if re.search(p, text, re.I)), clock_slot(text)),
-        cue=bool(DELIVERY_CUE.search(text)))
+        cue=bool(DELIVERY_CUE.search(text)), paid=bool(PAID.search(text)),
+        # A full address that mentions an office or guard is still an address.
+        special=bool(SPECIAL.search(text)) and not pins, later=bool(NEXT_WEEK.search(text)))
 
 
 def parse_address(text: str) -> dict:

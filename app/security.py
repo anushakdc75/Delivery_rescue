@@ -16,7 +16,8 @@ PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 LONG_NUMBER = re.compile(r"(?<!\d)\d{5,}(?!\d)")
 ADDRESS = re.compile(
-    r"(?i)\b(flat|house|plot|h\.?no|door|sector|block|lane|cross|road|street|nagar|colony|apartments?|extension)\b|फ्लैट|मकान|गली|தெரு|வீடு"
+    r"(?i)\b(flat|house|plot|h\.?no|door|sector|block|lane|cross|road|street|nagar|colony|apartments?|extension|"
+    r"near|opposite|behind|landmark|pin ?code|ke paas)\b|के पास|அருகில்|फ्लैट|मकान|गली|தெரு|வீடு"
 )
 SENSITIVE_KEYS = {"phone", "mobile", "email", "address", "line1", "landmark", "pincode", "name",
                   "customer_name", "customer", "text", "tms_api_key", "tms_key", "authorization"}

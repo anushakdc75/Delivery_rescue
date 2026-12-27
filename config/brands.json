@@ -4,5 +4,8 @@
     "languages": ["en", "hi", "hinglish", "ta"],
     "tone": "friendly"
   },
-  "brands": {}
+  "brands": {
+    "Wakefit": { "tone": "formal", "wording": { "en": { "signoff": "Regards, Wakefit delivery support" } } },
+    "boAt": { "wording": { "en": { "signoff": "Team boAt" } } }
+  }
 }
