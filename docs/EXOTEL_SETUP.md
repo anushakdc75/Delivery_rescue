@@ -31,3 +31,23 @@ The existing Exotel adapter can initiate an outbound call only after a valid Exo
 
 ## Twilio speech-enabled voice alternative
 Set TWILIO_VOICE_ENABLED=true, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_CALLER_ID (your Twilio voice-enabled number), APP_BASE_URL, and a long random VOICE_WEBHOOK_SECRET. The reminder scheduler places one outbound call after the single chat reminder and hands the case to ops afterward. Twilio fetches the authenticated /api/voice/twiml callback; speech is transcribed by Twilio Gather, passed through the same conversation agent/TMS write-back, and spoken back with TwiML. Test with a number you control and confirm supported Indian destination/caller-ID permissions in your Twilio account before enabling. The call is not placed unless all credentials are present and the feature flag is enabled.
+
+
+## WhatsApp Business Cloud API
+
+The WhatsApp channel uses Meta's Cloud API. Configure the following environment variables in the hosting environment:
+
+- `WHATSAPP_ENABLED=true`
+- `WHATSAPP_ACCESS_TOKEN`: permanent/system-user access token with WhatsApp messaging permissions
+- `WHATSAPP_PHONE_NUMBER_ID`: the registered sender's phone-number ID
+- `WHATSAPP_APP_SECRET`: Meta app secret used to validate webhook signatures
+- `WHATSAPP_VERIFY_TOKEN`: private string used for webhook subscription verification
+- `WHATSAPP_TEMPLATE_NAME`: approved utility template name
+- `WHATSAPP_TEMPLATE_LANGUAGE`: approved template language code
+- `APP_BASE_URL`: public HTTPS application URL
+
+Set the Meta webhook callback to `https://YOUR_PUBLIC_HOST/api/webhooks/whatsapp`, subscribe to the `messages` field, and use the same verify token. Incoming POST requests are checked against Meta's `X-Hub-Signature-256` HMAC signature. Outbound first contact uses the approved template and a shipment-specific chat link; customer replies are routed into the existing Dellivery conversation agent and responses are sent through the Cloud API. The standard WhatsApp customer-service window applies to free-form replies; approved templates are used for business-initiated messages.
+
+## Twilio voice callback
+
+The Twilio speech callback uses the public `APP_BASE_URL` to construct absolute callback URLs. Configure a voice-enabled caller ID, account credentials and `VOICE_WEBHOOK_SECRET`; the call flow collects speech, applies the existing delivery conversation logic, and speaks the resulting reply. Keep customer opt-out checks active throughout the call.
