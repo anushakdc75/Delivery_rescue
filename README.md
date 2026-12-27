@@ -24,6 +24,12 @@ A multilingual NDR recovery agent for failed COD deliveries. It reads failed-del
 The project includes the evaluator-compatible API routes and the operations experience required by the brief.
 
 
+## Provider-free channel demo
+
+Sign in to the operations console with the admin token and select **Run WhatsApp + voice demo**. This produces synthetic WhatsApp messages, a simulated speech-call transcript and a trace of the expected workflow. The panel is visibly marked **SIMULATED DEMO**. It does not contact a phone, call Meta/Twilio/Exotel, write to the TMS or affect production metrics. Use it to demonstrate the end-to-end customer journey when provider accounts are unavailable.
+
+Real provider delivery remains a separate integration path and requires approved Meta WhatsApp Business credentials/templates or a configured Twilio/Exotel voice account. Do not describe demo runs as real deliveries or calls.
+
 ## Quick start
 
 ```bash
