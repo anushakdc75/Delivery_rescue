@@ -8,7 +8,7 @@ from .config import env, flag
 def whatsapp_enabled() -> bool:
     return flag("WHATSAPP_ENABLED") and all(env(k) for k in (
         "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_TEMPLATE_NAME",
-        "WHATSAPP_TEMPLATE_LANGUAGE", "APP_BASE_URL"))
+        "WHATSAPP_TEMPLATE_LANGUAGE", "APP_BASE_URL", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN"))
 
 
 def normalize_phone(value: str) -> str:
