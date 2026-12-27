@@ -14,7 +14,7 @@
 | G2 brands | `brands.py`, `config/brands.json` | Done; wording override limited to a sign-off | `test_completion.py` | Real brand wording |
 | Bonus: pincode | `tms.py`, `agent.py` | Done | both | One live rejected-pincode run |
 | Bonus: Hindi, Tamil script | `copy.py` | Done | `test_completion.py` | Native-speaker review |
-| Bonus: voice | `voice.py`, `service.py` | **Not met**: mock only, and the bonus must work live | `test_flows.py` | Live voice-bot endpoint and provider |
+| Bonus: voice | `voice.py`, `service.py` | **Not met**: Exotel adapter written but disabled and never run live | `test_flows.py` | Live voice-bot endpoint and provider |
 
 Chat-link delivery is implemented as an opt-in Exotel SMS adapter; live delivery remains unverified until account credentials and DLT configuration are supplied.
 

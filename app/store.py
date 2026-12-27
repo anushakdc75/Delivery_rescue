@@ -38,15 +38,29 @@ class Store:
             f"CREATE TABLE IF NOT EXISTS events(seq {serial}, tenant TEXT, awb TEXT, at TEXT, type TEXT, data TEXT)",
             "CREATE TABLE IF NOT EXISTS hits(tenant TEXT, ts DOUBLE PRECISION)",
         ):
-            with self._tx() as q:
-                q(ddl)
+            try:
+                with self._tx() as q:
+                    q(ddl)
+            except Exception as e:
+                # Two cold starts can create the same table at once; PostgreSQL reports 23505 or 42P07.
+                if getattr(e, "sqlstate", None) not in ("23505", "42P07"):
+                    raise
+
+    def _ensure_connection(self):
+        """A warm serverless instance can hold a connection the server has already dropped."""
+        if self.conn is not None and not self.conn.closed:
+            try:
+                self.conn.execute("SELECT 1")
+                return
+            except self._psycopg.OperationalError:
+                self.conn.close()
+        self.conn = self._psycopg.connect(self.url, autocommit=True, prepare_threshold=None)
 
     @contextmanager
     def _tx(self, lock_key: str = ""):
         with self.lock:
             if self.pg:
-                if self.conn is None or self.conn.closed:
-                    self.conn = self._psycopg.connect(self.url, autocommit=True, prepare_threshold=None)
+                self._ensure_connection()
                 with self.conn.transaction():
                     cur = self.conn.cursor()
                     if lock_key:

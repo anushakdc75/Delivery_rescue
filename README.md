@@ -72,7 +72,7 @@ On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 2
 
 - Customer channel is web chat only, and nothing sends the customer the link. Reminders appear only inside the chat.
 - Delivery-instruction requests (office, guard, neighbour) and "already paid" go to a person; the TMS has no field for them.
-- Voice is a mock. Live Exotel calling needs a bidirectional WebSocket voice endpoint that does not exist. Keep `EXOTEL_ENABLED=false`.
+- Exotel voice and SMS adapters exist but are disabled, untested and have never run against Exotel. Conversational voice also needs a WebSocket bot endpoint that does not exist.
 - The LLM fallback has never run against the real API, so model cost per rescue is unmeasured.
 - Operations login uses shared tokens. No per-user accounts, MFA, rate limiting on login or chat, retention job or key rotation.
 - No load test. Lists and metrics decrypt every conversation.

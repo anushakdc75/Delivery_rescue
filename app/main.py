@@ -319,8 +319,14 @@ async def run_tick(authorization: str = Header(default="")):
     secret = env("CRON_SECRET")
     if not secret or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401)
-    ingested = await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5"))) if env("TMS_API_KEY") else {}
-    return {**await service.tick(), **ingested}
+    done = await service.tick()  # reminders must not depend on NDR polling
+    if env("TMS_API_KEY"):
+        try:
+            done.update(await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5"))))
+        except TMSError as e:
+            logger().error("ndr polling failed: status %s", e.status)
+            done["ingest_error"] = e.status or "unavailable"
+    return done
 
 
 @app.get("/health")

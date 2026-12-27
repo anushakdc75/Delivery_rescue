@@ -26,3 +26,13 @@ def test_store_contract_on_postgres(monkeypatch):
     s.event("t", "AWB1", "x", note="9876543210")
     assert s.events("t", "AWB1")[0]["note"] == "[PHONE]"
     assert all(s.take_slot("t", 3, 60) == 0 for _ in range(3)) and s.take_slot("t", 3, 60) > 0
+
+def test_recovers_from_a_dropped_connection(monkeypatch):
+    import psycopg
+    monkeypatch.setenv("APP_SECRET", "pg")
+    store = Store(URL)
+    store.put("k", "t", "drop", {"a": 1})
+    backend_pid = store.conn.info.backend_pid
+    with psycopg.connect(URL, autocommit=True) as other:
+        other.execute("SELECT pg_terminate_backend(%s)", (backend_pid,))
+    assert store.get("k", "t", "drop")[0] == {"a": 1}
