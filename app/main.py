@@ -11,7 +11,7 @@ from datetime import datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,8 @@ from .security import is_admin, logger, mask_text, tenant_id
 from .store import Conflict
 from .tms import TMSClient, TMSError
 from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
+from xml.sax.saxutils import escape as xml_escape
+from urllib.parse import parse_qs
 
 
 @asynccontextmanager
@@ -353,6 +355,51 @@ async def telegram_webhook(request: Request):
         logger().error("Telegram update failed: %s", type(exc).__name__)
         raise HTTPException(502, "Telegram message processing failed")
     return {"ok": True}
+
+# ---- Twilio speech-enabled outbound voice callbacks ----
+def voice_language(c: dict) -> str:
+    return {"hi": "hi-IN", "ta": "ta-IN", "hinglish": "hi-IN"}.get(c.get("language"), "en-IN")
+
+def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
+    secret = env("VOICE_WEBHOOK_SECRET")
+    action = f"/api/voice/respond/{cid}?token={secret}"
+    parts = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<Response>"]
+    for line in (spoken or []):
+        parts.append(f"<Say language=\"{voice_language(c)}\">{xml_escape(line)}</Say>")
+    if c.get("state") in ("resolved", "opted_out", "human"):
+        parts.append("<Hangup/>")
+    else:
+        parts.append(f"<Gather input=\"speech\" action=\"{xml_escape(action)}\" method=\"POST\" language=\"{voice_language(c)}\" speechTimeout=\"auto\" timeout=\"7\" actionOnEmptyResult=\"true\"><Say language=\"{voice_language(c)}\">Please tell me how we can help with your delivery.</Say></Gather>")
+        parts.append("<Hangup/>")
+    parts.append("</Response>")
+    return "".join(parts)
+
+@app.api_route("/api/voice/twiml/{cid}", methods=["GET", "POST"])
+async def twilio_voice_start(cid: str, request: Request, token: str = ""):
+    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
+        raise HTTPException(403, "Voice callback not authorised")
+    tenant, c, _ = service.load(cid)
+    if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
+        return Response("<?xml version=\"1.0\"?><Response><Hangup/></Response>", media_type="application/xml")
+    greeting = [m["text"] for m in c["messages"] if m["role"] == "agent"][:1]
+    opening = "Hello, this is Dellivery calling about your delivery. "
+    return Response(voice_gather_xml(cid, c, [opening] + greeting), media_type="application/xml")
+
+@app.post("/api/voice/respond/{cid}")
+async def twilio_voice_reply(cid: str, request: Request, token: str = ""):
+    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
+        raise HTTPException(403, "Voice callback not authorised")
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    fields = parse_qs(raw)
+    said = (fields.get("SpeechResult") or [""])[0].strip()
+    tenant, c, _ = service.load(cid)
+    if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
+        return Response("<?xml version=\"1.0\"?><Response><Say>We will not contact you again.</Say><Hangup/></Response>", media_type="application/xml")
+    if not said:
+        return Response(voice_gather_xml(cid, c, ["Sorry, I did not hear that."]), media_type="application/xml")
+    replies_out = await service.customer_message(cid, said)
+    _, updated, _ = service.load(cid)
+    return Response(voice_gather_xml(cid, updated, replies_out), media_type="application/xml")
 
 # ---- ingress: TMS webhook and scheduler ----
 @app.post("/api/webhooks/ndr")
