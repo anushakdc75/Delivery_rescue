@@ -11,16 +11,20 @@ from datetime import datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import service
 from .config import ROOT, env, flag
 from .nlu import PROMISE
-from .security import is_admin, logger, mask_text, tenant_id
+from .security import is_admin, logger, mask_text, tenant_id, digest
 from .store import Conflict
 from .tms import TMSClient, TMSError
+from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
+from .whatsapp import whatsapp_enabled, send_text as send_whatsapp_text, normalize_phone
+from xml.sax.saxutils import escape as xml_escape
+from urllib.parse import parse_qs
 
 
 @asynccontextmanager
@@ -192,7 +196,7 @@ async def ops_view(cid: str, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
     audit(tenant, c["awb"], op, "view_conversation")
     return {**row(c), "messages": c["messages"], "chat_url": f"/chat#{c['chat_token']}",
-            "timeline": service.store().events(tenant, c["awb"])}
+            "telegram_url": telegram_deep_link(c["chat_token"]), "whatsapp_status": c.get("whatsapp_invitation_status"), "timeline": service.store().events(tenant, c["awb"])}
 
 
 @app.post("/api/ops/conversations/{cid}/takeover")
@@ -293,6 +297,195 @@ async def metrics(op: dict = Depends(operator)):
             "llm_cost_per_rescued_inr": round(cost / rescued, 4) if rescued and cost is not None else None}
 
 
+# ---- Telegram customer channel ----
+@app.post("/api/webhooks/telegram")
+async def telegram_webhook(request: Request):
+    if not telegram_enabled():
+        raise HTTPException(404, "Telegram channel is not configured")
+    expected = env("TELEGRAM_WEBHOOK_SECRET")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not expected or not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise HTTPException(401, "Invalid Telegram webhook credential")
+    try:
+        update = await request.json()
+        update_id = str(update["update_id"])
+        msg = update.get("message") or update.get("edited_message") or {}
+        chat_id = str(msg.get("chat", {}).get("id", ""))
+        text_in = str(msg.get("text") or "").strip()
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(400, "Invalid Telegram update")
+    if not chat_id or not text_in:
+        return {"ok": True}
+    store = service.store()
+    if not store.insert("telegram_update", "", update_id, {"chat_id": chat_id}):
+        return {"ok": True, "duplicate": True}
+    try:
+        if text_in.startswith("/start"):
+            parts = text_in.split(maxsplit=1)
+            token = parts[1].strip() if len(parts) == 2 else ""
+            if token:
+                found = store.get("chat", "", token)
+                if not found:
+                    await send_telegram_message(chat_id, "This delivery link is invalid or expired. Please contact Dellivery support.")
+                    return {"ok": True}
+                cid = found[0]["cid"]
+                tenant, conversation, _ = service.load(cid)
+                if conversation["state"] == "opted_out" or service.is_opted_out(tenant, conversation):
+                    await send_telegram_message(chat_id, "You have opted out of delivery messages. We will not contact you here.")
+                    return {"ok": True}
+                store.put("telegram_chat", "", chat_id, {"cid": cid})
+                store.event(tenant, conversation["awb"], "telegram_channel_connected")
+                greeting = [x["text"] for x in conversation["messages"] if x["role"] == "agent"][:1]
+                for reply in greeting or ["Hello! I can help resolve your delivery."]:
+                    await send_telegram_message(chat_id, reply)
+                return {"ok": True}
+            await send_telegram_message(chat_id, "Open the unique Telegram link shared in your Dellivery delivery message to connect.")
+            return {"ok": True}
+        mapping = store.get("telegram_chat", "", chat_id)
+        if not mapping:
+            await send_telegram_message(chat_id, "Please open your unique Dellivery Telegram link first using /start.")
+            return {"ok": True}
+        cid = mapping[0]["cid"]
+        tenant, conversation, _ = service.load(cid)
+        if conversation["state"] == "opted_out":
+            await send_telegram_message(chat_id, "You have opted out. We will not send further delivery messages.")
+            return {"ok": True}
+        for reply in await service.customer_message(cid, text_in):
+            await send_telegram_message(chat_id, reply)
+    except Exception as exc:
+        logger().error("Telegram update failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Telegram message processing failed")
+    return {"ok": True}
+
+# ---- WhatsApp Cloud API customer channel ----
+@app.get("/api/webhooks/whatsapp")
+async def whatsapp_verify(request: Request):
+    if not whatsapp_enabled():
+        raise HTTPException(404, "WhatsApp channel is not configured")
+    params = request.query_params
+    if (params.get("hub.mode") == "subscribe" and
+        hmac.compare_digest(params.get("hub.verify_token", ""), env("WHATSAPP_VERIFY_TOKEN"))):
+        return Response(params.get("hub.challenge", ""), media_type="text/plain")
+    raise HTTPException(403, "WhatsApp webhook verification failed")
+
+
+@app.post("/api/webhooks/whatsapp")
+async def whatsapp_webhook(request: Request):
+    if not whatsapp_enabled():
+        raise HTTPException(404, "WhatsApp channel is not configured")
+    raw = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    secret = env("WHATSAPP_APP_SECRET")
+    expected = "sha256=" + hmac.new(secret.encode(), raw, "sha256").hexdigest() if secret else ""
+    if not secret or not hmac.compare_digest(signature, expected):
+        raise HTTPException(401, "Invalid WhatsApp webhook signature")
+    try:
+        payload = json.loads(raw)
+        messages = []
+        for entry in payload.get("entry", []):
+            for change in entry.get("changes", []):
+                messages.extend((change.get("value") or {}).get("messages") or [])
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Invalid WhatsApp webhook payload")
+    for incoming in messages:
+        sender = normalize_phone(incoming.get("from", ""))
+        text_in = (incoming.get("text") or {}).get("body", "").strip()
+        message_id = str(incoming.get("id", ""))
+        if not sender or not text_in or not message_id:
+            continue
+        s = service.store()
+        if not s.insert("whatsapp_update", "", message_id, {"from": sender}):
+            continue
+        mapping = s.get("whatsapp_contact", "", digest(sender, "whatsapp"))
+        if not mapping:
+            continue
+        cid = mapping[0]["cid"]
+        tenant, conversation, _ = service.load(cid)
+        if conversation.get("state") == "opted_out" or service.is_opted_out(tenant, conversation):
+            continue
+        replies_out = await service.customer_message(cid, text_in)
+        for reply in replies_out:
+            await send_whatsapp_text(sender, reply)
+    return {"ok": True}
+
+# ---- Twilio speech-enabled outbound voice callbacks ----
+def voice_language(c: dict) -> str:
+    return {"hi": "hi-IN", "ta": "ta-IN", "hinglish": "hi-IN"}.get(c.get("language"), "en-IN")
+
+def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
+    secret = env("VOICE_WEBHOOK_SECRET")
+    action = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/respond/{cid}?token={secret}"
+    parts = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<Response>"]
+    for line in (spoken or []):
+        parts.append(f"<Say language=\"{voice_language(c)}\">{xml_escape(line)}</Say>")
+    if c.get("state") in ("resolved", "opted_out", "human"):
+        parts.append("<Hangup/>")
+    else:
+        parts.append(f"<Gather input=\"speech\" action=\"{xml_escape(action)}\" method=\"POST\" language=\"{voice_language(c)}\" speechTimeout=\"auto\" timeout=\"7\" actionOnEmptyResult=\"true\"><Say language=\"{voice_language(c)}\">Please tell me how we can help with your delivery.</Say></Gather>")
+        parts.append("<Hangup/>")
+    parts.append("</Response>")
+    return "".join(parts)
+
+@app.api_route("/api/voice/twiml/{cid}", methods=["GET", "POST"])
+async def twilio_voice_start(cid: str, request: Request, token: str = ""):
+    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
+        raise HTTPException(403, "Voice callback not authorised")
+    tenant, c, _ = service.load(cid)
+    if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
+        return Response("<?xml version=\"1.0\"?><Response><Hangup/></Response>", media_type="application/xml")
+    greeting = [m["text"] for m in c["messages"] if m["role"] == "agent"][:1]
+    opening = "Hello, this is Dellivery calling about your delivery. "
+    return Response(voice_gather_xml(cid, c, [opening] + greeting), media_type="application/xml")
+
+@app.post("/api/voice/respond/{cid}")
+async def twilio_voice_reply(cid: str, request: Request, token: str = ""):
+    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
+        raise HTTPException(403, "Voice callback not authorised")
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    fields = parse_qs(raw)
+    said = (fields.get("SpeechResult") or [""])[0].strip()
+    tenant, c, _ = service.load(cid)
+    if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
+        return Response("<?xml version=\"1.0\"?><Response><Say>We will not contact you again.</Say><Hangup/></Response>", media_type="application/xml")
+    if not said:
+        return Response(voice_gather_xml(cid, c, ["Sorry, I did not hear that."]), media_type="application/xml")
+    replies_out = await service.customer_message(cid, said)
+    _, updated, _ = service.load(cid)
+    return Response(voice_gather_xml(cid, updated, replies_out), media_type="application/xml")
+
+# ---- clearly labelled provider-free demo simulation ----
+@app.post("/api/demo/simulate")
+async def demo_simulate(op: dict = Depends(operator)):
+    if op["who"] != "admin":
+        raise HTTPException(403, "Admin access required")
+    # Synthetic records only: this endpoint never calls Meta, Twilio, Exotel or the TMS.
+    return {
+        "mode": "SIMULATED DEMO — no real customer contacted; no provider API called; no TMS write performed",
+        "whatsapp": {
+            "status": "SIMULATED_DELIVERED", "awb": "DEMO-WA-1001", "customer": "Demo Customer A",
+            "messages": [
+                {"role": "agent", "text": "Hello! Your COD delivery could not be completed. Would you like to reschedule?", "channel": "WhatsApp (simulated)"},
+                {"role": "customer", "text": "Yes, tomorrow afternoon please.", "channel": "WhatsApp (simulated)"},
+                {"role": "agent", "text": "I can arrange tomorrow afternoon. Please confirm this delivery slot.", "channel": "WhatsApp (simulated)"},
+                {"role": "customer", "text": "Confirmed.", "channel": "WhatsApp (simulated)"},
+                {"role": "agent", "text": "Your request is confirmed in this demo. The real TMS write is intentionally skipped.", "channel": "WhatsApp (simulated)"}
+            ],
+            "events": ["Synthetic NDR created", "Approved-template invitation simulated", "Customer reply simulated", "Slot confirmation simulated", "TMS write-back skipped in demo"]
+        },
+        "voice": {
+            "status": "SIMULATED_CALL_COMPLETED", "awb": "DEMO-VC-2002", "customer": "Demo Customer B",
+            "transcript": [
+                {"speaker": "agent", "text": "Hello, this is Dellivery calling about your delivery. Is now a good time?"},
+                {"speaker": "customer", "text": "Yes. I was not at home earlier."},
+                {"speaker": "agent", "text": "Would you like to reschedule for tomorrow?"},
+                {"speaker": "customer", "text": "Yes, tomorrow morning."},
+                {"speaker": "agent", "text": "Thank you. Your request has been captured in this simulation. No real call or TMS update was made."}
+            ],
+            "events": ["Synthetic no-reply NDR created", "Outbound call simulated", "Speech-to-text transcript simulated", "Agent response simulated", "Call completion simulated"]
+        },
+        "guardrails": ["No real phone number used", "No external provider request", "No customer PII", "No TMS mutation", "No effect on production metrics"]
+    }
+
 # ---- ingress: TMS webhook and scheduler ----
 @app.post("/api/webhooks/ndr")
 async def webhook(request: Request, token: str = ""):
@@ -319,8 +512,14 @@ async def run_tick(authorization: str = Header(default="")):
     secret = env("CRON_SECRET")
     if not secret or not hmac.compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
         raise HTTPException(401)
-    ingested = await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5"))) if env("TMS_API_KEY") else {}
-    return {**await service.tick(), **ingested}
+    done = await service.tick()  # reminders must not depend on NDR polling
+    if env("TMS_API_KEY"):
+        try:
+            done.update(await service.ingest(env("TMS_API_KEY"), int(env("INGEST_BATCH", "5"))))
+        except TMSError as e:
+            logger().error("ndr polling failed: status %s", e.status)
+            done["ingest_error"] = e.status or "unavailable"
+    return done
 
 
 @app.get("/health")

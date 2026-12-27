@@ -200,3 +200,13 @@ def test_pagination_returns_every_row_once(env):
         env.tms.add(f"MANY{i:04d}")
     rows = run(env, lambda c: c.all_ndrs())
     assert len(rows) == 130 == len({r["awb"] for r in rows})
+
+def test_reminder_tick_survives_tms_poll_error(env, monkeypatch):
+    cid = env.start()["conversation_id"]
+    env.clock.advance(hours=3)
+    monkeypatch.setenv("CRON_SECRET", "cron-secret")
+    monkeypatch.setenv("TMS_API_KEY", "bad-key-000000")
+    response = env.client.post("/api/internal/tick", headers={"Authorization": "Bearer cron-secret"})
+    assert response.status_code == 200
+    assert response.json()["reminded"] == 1
+    assert response.json()["ingest_error"] == 401

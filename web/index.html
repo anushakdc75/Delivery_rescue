@@ -14,8 +14,8 @@
 <select id="brand" aria-label="Brand"><option value="">All brands</option></select>
 <select id="language" aria-label="Language"><option value="">All languages</option><option value="en">English</option><option value="hi">Hindi</option><option value="hinglish">Hinglish</option><option value="ta">Tamil</option></select>
 <label><input type="checkbox" id="needs_human"> Needs a person</label>
-<button id="ingest">Contact next 10 open NDRs</button><button id="out">Sign out</button></div>
-<main><section><div class="scroll"><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Language</th><th>State</th></tr></thead><tbody id="rows"></tbody></table></div><p class="note" id="count"></p></section>
+<button id="ingest">Contact next 10 open NDRs</button><button id="demo">Run WhatsApp + voice demo</button><button id="out">Sign out</button></div>
+<section id="demoPanel" hidden style="margin:16px 0;padding:16px;border:2px dashed #b7791f;border-radius:12px"><h2>SIMULATED CHANNEL DEMO</h2><p class="note" id="demoNotice"></p><div class="grid" id="demoOutput"></div></section><main><section><div class="scroll"><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Language</th><th>State</th></tr></thead><tbody id="rows"></tbody></table></div><p class="note" id="count"></p></section>
 <section><h2 id="title">No shipment selected</h2><p class="note" id="sub">Choose a row to read the conversation.</p>
 <div id="detail" hidden><div class="chat" id="chat" aria-live="polite"></div>
 <form id="replyForm" class="row"><input id="reply" aria-label="Message to customer" placeholder="Message the customer"><button class="primary">Send</button></form>

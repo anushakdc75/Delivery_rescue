@@ -1,4 +1,4 @@
-"""Conversation lifecycle: create, message, remind, verify delivery, ingest."""
+"""Conversation lifecycle: create, message, remind, verify delivery, ingest and voice handoff."""
 from __future__ import annotations
 
 import asyncio
@@ -15,6 +15,7 @@ from .store import Conflict, Store
 from .tms import TMSClient, TMSError
 from .voice import place_no_reply_call, voice_enabled
 from .sms import send_chat_link, sms_enabled
+from .whatsapp import send_template_invitation, whatsapp_enabled, normalize_phone
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -101,9 +102,11 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     s.insert("conv", tenant, cid, c)
     s.insert("ref", "", cid, {"tenant": tenant})
     s.insert("chat", "", c["chat_token"], {"cid": cid})
+    if c.get("customer_phone") and not s.get("optout", tenant, contact):
+        s.put("whatsapp_contact", "", digest(normalize_phone(c["customer_phone"]), "whatsapp"), {"cid": cid, "tenant": tenant})
     s.event(tenant, awb, "conversation_started" if first else "suppressed_opted_out",
             reason=c["reason"], conversation=cid)
-    if first and c.get("customer_phone") and sms_enabled() and not s.get("optout", tenant, contact):
+    if first and c.get("customer_phone") and sms_enabled() and not whatsapp_enabled() and not s.get("optout", tenant, contact):
         c["sms_invitation_status"] = "pending"
         _, c, version = load(cid)
         s.update("conv", tenant, cid, c, version)
@@ -116,6 +119,16 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
         s.update("conv", tenant, cid, c, version)
         s.event(tenant, awb, "chat_link_sms_" + sms_result["status"],
                 provider=sms_result.get("provider", "exotel"), reason=sms_result.get("reason", ""))
+    if first and c.get("customer_phone") and whatsapp_enabled() and not s.get("optout", tenant, contact):
+        base = env("APP_BASE_URL").rstrip("/")
+        wa_result = await send_template_invitation(c["customer_phone"], f"{base}/chat#{c['chat_token']}")
+        _, c, version = load(cid)
+        c["whatsapp_invitation_status"] = wa_result["status"]
+        c["whatsapp_invitation_attempted"] = True
+        s.update("conv", tenant, cid, c, version)
+        s.event(tenant, awb, "whatsapp_invitation_" + wa_result["status"],
+                provider="whatsapp", reason=wa_result.get("reason", ""))
+
     return c, first
 
 
@@ -207,6 +220,11 @@ async def tick(verify_limit: int = 5) -> dict:
                                     provider=result.get("provider", "none"),
                                     reason=result.get("reason", ""))
                             version = load(cid)[2]
+                            if result.get("provider") == "twilio" and result.get("status") == "queued":
+                                # Keep the agent state open while the live speech call is in progress.
+                                c["due_at"] = (now() + timedelta(minutes=15)).isoformat()
+                                s.update("conv", tenant, cid, c, load(cid)[2])
+                                continue
                         c.update(state="human", needs_human=True, pending=None)
                         s.event(tenant, c["awb"], "handoff_to_ops", why="no_reply_after_reminder")
                         done["handed_off"] += 1

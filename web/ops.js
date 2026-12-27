@@ -63,5 +63,34 @@ $("take").onclick = guard(async () => { await post(`/api/ops/conversations/${sel
 $("release").onclick = guard(async () => { await post(`/api/ops/conversations/${selected}/release`); await load(); });
 $("replyForm").onsubmit = guard(async e => { e.preventDefault(); const text = $("reply").value.trim(); if (!text) return; await post(`/api/ops/conversations/${selected}/messages`, { text }); $("reply").value = ""; await load(); });
 $("ingest").onclick = guard(async () => { $("ingest").disabled = true; try { await post("/api/ops/ingest", { limit: 10 }); await load(); } finally { $("ingest").disabled = false; } });
+
+$("demo").onclick = guard(async () => {
+  $("demo").disabled = true;
+  try {
+    const result = await post("/api/demo/simulate");
+    $("demoPanel").hidden = false;
+    $("demoNotice").textContent = result.mode;
+    const panels = [];
+    for (const [name, item] of [["WhatsApp conversation", result.whatsapp], ["Voice call transcript", result.voice]]) {
+      const panel = el("section");
+      panel.append(el("h3", name + " — " + item.status));
+      panel.append(el("p", "Synthetic AWB: " + item.awb + " · " + item.customer));
+      const transcript = el("div", null, "chat");
+      for (const msg of (item.messages || item.transcript)) {
+        const line = el("div", msg.role ? msg.role + ": " + msg.text : msg.speaker + ": " + msg.text, "msg " + (msg.role || msg.speaker));
+        transcript.append(line);
+      }
+      panel.append(transcript);
+      panel.append(el("h4", "Event trace"));
+      const list = el("ol");
+      for (const event of item.events) list.append(el("li", event));
+      panel.append(list);
+      panels.push(panel);
+    }
+    const guardrails = el("p", result.guardrails.join(" · "), "note");
+    $("demoOutput").replaceChildren(...panels, guardrails);
+  } finally { $("demo").disabled = false; }
+});
+
 guard(load)();
 setInterval(() => { if (!document.hidden) guard(load)(); }, 10000);
