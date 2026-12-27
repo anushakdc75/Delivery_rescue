@@ -22,6 +22,7 @@ from .security import is_admin, logger, mask_text, tenant_id
 from .store import Conflict
 from .tms import TMSClient, TMSError
 from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
+from .whatsapp import whatsapp_enabled, send_text as send_whatsapp_text, normalize_phone
 from xml.sax.saxutils import escape as xml_escape
 from urllib.parse import parse_qs
 
@@ -195,7 +196,7 @@ async def ops_view(cid: str, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
     audit(tenant, c["awb"], op, "view_conversation")
     return {**row(c), "messages": c["messages"], "chat_url": f"/chat#{c['chat_token']}",
-            "telegram_url": telegram_deep_link(c["chat_token"]), "timeline": service.store().events(tenant, c["awb"])}
+            "telegram_url": telegram_deep_link(c["chat_token"]), "whatsapp_status": c.get("whatsapp_invitation_status"), "timeline": service.store().events(tenant, c["awb"])}
 
 
 @app.post("/api/ops/conversations/{cid}/takeover")
@@ -354,6 +355,57 @@ async def telegram_webhook(request: Request):
     except Exception as exc:
         logger().error("Telegram update failed: %s", type(exc).__name__)
         raise HTTPException(502, "Telegram message processing failed")
+    return {"ok": True}
+
+# ---- WhatsApp Cloud API customer channel ----
+@app.get("/api/webhooks/whatsapp")
+async def whatsapp_verify(request: Request):
+    if not whatsapp_enabled():
+        raise HTTPException(404, "WhatsApp channel is not configured")
+    params = request.query_params
+    if (params.get("hub.mode") == "subscribe" and
+        hmac.compare_digest(params.get("hub.verify_token", ""), env("WHATSAPP_VERIFY_TOKEN"))):
+        return Response(params.get("hub.challenge", ""), media_type="text/plain")
+    raise HTTPException(403, "WhatsApp webhook verification failed")
+
+
+@app.post("/api/webhooks/whatsapp")
+async def whatsapp_webhook(request: Request):
+    if not whatsapp_enabled():
+        raise HTTPException(404, "WhatsApp channel is not configured")
+    raw = await request.body()
+    signature = request.headers.get("X-Hub-Signature-256", "")
+    secret = env("WHATSAPP_APP_SECRET")
+    expected = "sha256=" + hmac.new(secret.encode(), raw, "sha256").hexdigest() if secret else ""
+    if not secret or not hmac.compare_digest(signature, expected):
+        raise HTTPException(401, "Invalid WhatsApp webhook signature")
+    try:
+        payload = json.loads(raw)
+        messages = []
+        for entry in payload.get("entry", []):
+            for change in entry.get("changes", []):
+                messages.extend((change.get("value") or {}).get("messages") or [])
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Invalid WhatsApp webhook payload")
+    for incoming in messages:
+        sender = normalize_phone(incoming.get("from", ""))
+        text_in = (incoming.get("text") or {}).get("body", "").strip()
+        message_id = str(incoming.get("id", ""))
+        if not sender or not text_in or not message_id:
+            continue
+        s = service.store()
+        if not s.insert("whatsapp_update", "", message_id, {"from": sender}):
+            continue
+        mapping = s.get("whatsapp_contact", "", sender)
+        if not mapping:
+            continue
+        cid = mapping[0]["cid"]
+        tenant, conversation, _ = service.load(cid)
+        if conversation.get("state") == "opted_out" or service.is_opted_out(tenant, conversation):
+            continue
+        replies_out = await service.customer_message(cid, text_in)
+        for reply in replies_out:
+            await send_whatsapp_text(sender, reply)
     return {"ok": True}
 
 # ---- Twilio speech-enabled outbound voice callbacks ----
