@@ -51,7 +51,10 @@ def test_whatsapp_webhook_processes_and_deduplicates_inbound_message(env, monkey
     )
 
     sent = []
-    monkeypatch.setattr(main_module, "send_whatsapp_text", lambda phone, text: _record(sent, phone, text))
+    async def record_send(phone, text):
+        _record(sent, phone, text)
+
+    monkeypatch.setattr(main_module, "send_whatsapp_text", record_send)
     original = main_module.service.customer_message
     calls = []
 
