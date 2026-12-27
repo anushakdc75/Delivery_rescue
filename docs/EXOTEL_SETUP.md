@@ -28,3 +28,6 @@ Telegram cannot initiate a private conversation with a user who has never starte
 
 ## Voice-call limitation
 The existing Exotel adapter can initiate an outbound call only after a valid Exotel account, assigned caller ID, and configured Exotel Flow URL are supplied. A conversational voice agent additionally requires the provider's configured speech/streaming applet and audio endpoint; those cannot be provisioned from this repository without account access. Keep voice disabled until configured and tested on a number you control.
+
+## Twilio speech-enabled voice alternative
+Set TWILIO_VOICE_ENABLED=true, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_CALLER_ID (your Twilio voice-enabled number), APP_BASE_URL, and a long random VOICE_WEBHOOK_SECRET. The reminder scheduler places one outbound call after the single chat reminder and hands the case to ops afterward. Twilio fetches the authenticated /api/voice/twiml callback; speech is transcribed by Twilio Gather, passed through the same conversation agent/TMS write-back, and spoken back with TwiML. Test with a number you control and confirm supported Indian destination/caller-ID permissions in your Twilio account before enabling. The call is not placed unless all credentials are present and the feature flag is enabled.
