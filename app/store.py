@@ -81,6 +81,12 @@ class Store:
             cur = q("INSERT INTO docs VALUES(?,?,?,1,?) ON CONFLICT DO NOTHING", (kind, tenant, id, self._seal(data)))
             return cur.rowcount == 1
 
+    def delete(self, kind: str, tenant: str, id: str) -> bool:
+        """Delete one exact document; used for short-lived diagnostics and cleanup."""
+        with self._tx() as q:
+            cur = q("DELETE FROM docs WHERE kind=? AND tenant=? AND id=?", (kind, tenant, id))
+            return cur.rowcount == 1
+
     def update(self, kind: str, tenant: str, id: str, data: dict, version: int) -> int:
         with self._tx() as q:
             cur = q("UPDATE docs SET body=?, version=version+1 WHERE kind=? AND tenant=? AND id=? AND version=?",
