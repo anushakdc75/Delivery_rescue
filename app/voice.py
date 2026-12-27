@@ -26,7 +26,7 @@ async def place_no_reply_call(conversation: dict) -> dict:
     elif number.isdigit() and len(number) == 10: number = "+91" + number
     if not number.startswith("+") or len(number) < 11:
         return {"status": "failed", "provider": "exotel", "reason": "invalid_customer_phone"}
-    if flag("TWILIO_VOICE_ENABLED") and all(env(k) for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL", "VOICE_WEBHOOK_SECRET")):
+    if flag("TWILIO_VOICE_ENABLED") and all(env(k) for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL")):
         callback = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/twiml/{conversation.get('id', '')}"
         endpoint = f"https://api.twilio.com/2010-04-01/Accounts/{env('TWILIO_ACCOUNT_SID')}/Calls.json"
         try:
