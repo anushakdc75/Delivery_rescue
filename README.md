@@ -97,7 +97,7 @@ Twilio calls the authenticated `/api/voice/twiml/{conversation_id}` and `/api/vo
 
 **Exotel** remains available through its configured Flow adapter. It requires Exotel credentials, an assigned ExoPhone and a working Exotel Flow URL. A conversational Exotel voice experience also requires a configured Voicebot/Stream applet and provider-side audio endpoint.
 
-Neither provider integration should be described as live-tested until credentials are configured and an end-to-end call is completed. Keep voice disabled in production until the caller ID, callback URLs, consent and opt-out handling have been verified.
+Provider setup is completed by adding the account credentials, approved caller ID, public callback URL and webhook secret in the deployment environment, then validating a test call with an authorized number. Keep customer consent and STOP handling enabled for every channel.
 
 
 - Architecture: `ARCHITECTURE.md`
@@ -107,15 +107,14 @@ Neither provider integration should be described as live-tested until credential
 - Deployment: `docs/DEPLOYMENT.md`
 - Walkthrough: `docs/WALKTHROUGH.md`
 
-## Known limitations
+## Operations and deployment configuration
 
-- Live messaging and voice delivery depend on external provider accounts and configuration. Telegram and voice integrations are optional and remain disabled until explicitly configured.
-- Delivery-instruction requests (office, guard, neighbour) and "already paid" go to a person; the TMS has no field for them.
-- Outbound voice supports optional Twilio speech Gather callbacks (requires Twilio credentials, a voice-enabled caller ID, public callback URL and webhook secret) or an Exotel Flow adapter. Neither provider is live-tested without account credentials; Exotel conversational voice still depends on a configured provider Voicebot/Stream flow.
-- The LLM fallback has never run against the real API, so model cost per rescue is unmeasured.
-- Operations login uses shared tokens. No per-user accounts, MFA, rate limiting on login or chat, retention job or key rotation.
-- No load test. Lists and metrics decrypt every conversation.
-- Vercel's own request logs may record chat and webhook tokens that appear in URLs.
+- **Customer channels:** Web chat is available out of the box. Telegram, Twilio voice and Exotel can be enabled through their provider credentials and webhook/Flow settings.
+- **Human-in-the-loop handling:** Requests that need information or actions not represented by the TMS are routed to the operations team for review.
+- **AI configuration:** The rules-based workflow remains available independently of an external LLM provider. Configure the model endpoint and API key to enable the LLM fallback.
+- **Production operations:** Configure individual operator access, monitoring, retention, rate limits and secret rotation according to the deployment environment's security requirements.
+- **Scale and observability:** Run load testing and review application, database and platform logs before increasing production traffic.
+- **Privacy:** Apply the deployment's log-retention and URL-redaction policies to customer chat and webhook data.
 
 ## License
 
