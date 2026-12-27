@@ -12,7 +12,7 @@ from .config import brand_config, env, now
 from .security import digest, logger, tenant_id
 from .store import Conflict, Store
 from .tms import TMSClient, TMSError
-from .voice import place_no_reply_call
+from .voice import place_no_reply_call, voice_enabled
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -170,7 +170,7 @@ async def tick(verify_limit: int = 5) -> dict:
                     else:
                         # Claim the single attempt before invoking the provider so
                         # overlapping scheduler runs cannot place duplicate calls.
-                        if not c.get("voice_call_attempted") and c["state"] != "opted_out":
+                        if voice_enabled() and not c.get("voice_call_attempted") and c["state"] != "opted_out":
                             c["voice_call_attempted"] = True
                             c["voice_call_status"] = "pending"
                             version = s.update("conv", tenant, cid, c, version)
