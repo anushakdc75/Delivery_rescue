@@ -414,7 +414,7 @@ def voice_language(c: dict) -> str:
 
 def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
     secret = env("VOICE_WEBHOOK_SECRET")
-    action = f"/api/voice/respond/{cid}?token={secret}"
+    action = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/respond/{cid}?token={secret}"
     parts = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<Response>"]
     for line in (spoken or []):
         parts.append(f"<Say language=\"{voice_language(c)}\">{xml_escape(line)}</Say>")
