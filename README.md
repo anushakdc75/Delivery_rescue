@@ -1,6 +1,6 @@
 # Dellivery Rescue
 
-A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through web chat or an optional Telegram bot in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover. Optional outbound voice integrations support Twilio speech recognition/replies or an Exotel Flow.
+A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through WhatsApp-style web chat, Telegram and WhatsApp Business Cloud API in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover. Outbound voice integrations support Twilio speech recognition/replies or an Exotel Flow.
 
 ## Project delivery status
 
