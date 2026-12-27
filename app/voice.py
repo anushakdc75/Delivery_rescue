@@ -12,7 +12,7 @@ def voice_enabled() -> bool:
 async def place_no_reply_call(conversation: dict) -> dict:
     if conversation.get("state") == "opted_out":
         return {"status": "suppressed", "provider": "exotel", "reason": "opted_out"}
-    if flag("VOICE_MOCK_ENABLED") and not flag("EXOTEL_ENABLED"):
+    if flag("VOICE_MOCK_ENABLED") and not flag("EXOTEL_ENABLED") and not flag("TWILIO_VOICE_ENABLED"):
         return {"status": "simulated", "provider": "mock", "destination": "masked",
                 "reason": "no_reply_after_reminder"}
     if not voice_enabled():
