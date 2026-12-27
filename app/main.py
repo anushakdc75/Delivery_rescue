@@ -21,6 +21,7 @@ from .nlu import PROMISE
 from .security import is_admin, logger, mask_text, tenant_id
 from .store import Conflict
 from .tms import TMSClient, TMSError
+from .telegram import telegram_enabled, send_telegram_message
 
 
 @asynccontextmanager
@@ -292,6 +293,66 @@ async def metrics(op: dict = Depends(operator)):
             "llm_cost_inr": cost,
             "llm_cost_per_rescued_inr": round(cost / rescued, 4) if rescued and cost is not None else None}
 
+
+# ---- Telegram customer channel ----
+@app.post("/api/webhooks/telegram")
+async def telegram_webhook(request: Request):
+    if not telegram_enabled():
+        raise HTTPException(404, "Telegram channel is not configured")
+    expected = env("TELEGRAM_WEBHOOK_SECRET")
+    supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not expected or not hmac.compare_digest(supplied.encode(), expected.encode()):
+        raise HTTPException(401, "Invalid Telegram webhook credential")
+    try:
+        update = await request.json()
+        update_id = str(update["update_id"])
+        msg = update.get("message") or update.get("edited_message") or {}
+        chat_id = str(msg.get("chat", {}).get("id", ""))
+        text_in = str(msg.get("text") or "").strip()
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(400, "Invalid Telegram update")
+    if not chat_id or not text_in:
+        return {"ok": True}
+    store = service.store()
+    if not store.insert("telegram_update", "", update_id, {"chat_id": chat_id}):
+        return {"ok": True, "duplicate": True}
+    try:
+        if text_in.startswith("/start"):
+            parts = text_in.split(maxsplit=1)
+            token = parts[1].strip() if len(parts) == 2 else ""
+            if token:
+                found = store.get("chat", "", token)
+                if not found:
+                    await send_telegram_message(chat_id, "This delivery link is invalid or expired. Please contact Dellivery support.")
+                    return {"ok": True}
+                cid = found[0]["cid"]
+                tenant, conversation, _ = service.load(cid)
+                if conversation["state"] == "opted_out" or service.is_opted_out(tenant, conversation):
+                    await send_telegram_message(chat_id, "You have opted out of delivery messages. We will not contact you here.")
+                    return {"ok": True}
+                store.put("telegram_chat", "", chat_id, {"cid": cid})
+                store.event(tenant, conversation["awb"], "telegram_channel_connected")
+                greeting = [x["text"] for x in conversation["messages"] if x["role"] == "agent"][:1]
+                for reply in greeting or ["Hello! I can help resolve your delivery."]:
+                    await send_telegram_message(chat_id, reply)
+                return {"ok": True}
+            await send_telegram_message(chat_id, "Open the unique Telegram link shared in your Dellivery delivery message to connect.")
+            return {"ok": True}
+        mapping = store.get("telegram_chat", "", chat_id)
+        if not mapping:
+            await send_telegram_message(chat_id, "Please open your unique Dellivery Telegram link first using /start.")
+            return {"ok": True}
+        cid = mapping[0]["cid"]
+        tenant, conversation, _ = service.load(cid)
+        if conversation["state"] == "opted_out":
+            await send_telegram_message(chat_id, "You have opted out. We will not send further delivery messages.")
+            return {"ok": True}
+        for reply in await service.customer_message(cid, text_in):
+            await send_telegram_message(chat_id, reply)
+    except Exception as exc:
+        logger().error("Telegram update failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Telegram message processing failed")
+    return {"ok": True}
 
 # ---- ingress: TMS webhook and scheduler ----
 @app.post("/api/webhooks/ndr")
