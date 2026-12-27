@@ -4,9 +4,10 @@ import httpx
 from .config import env, flag
 
 def voice_enabled() -> bool:
-    return flag("VOICE_MOCK_ENABLED") or (flag("EXOTEL_ENABLED") and all(env(k) for k in (
+    return flag("VOICE_MOCK_ENABLED") or (flag("TWILIO_VOICE_ENABLED") and all(env(k) for k in (
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL", "VOICE_WEBHOOK_SECRET"))) or (flag("EXOTEL_ENABLED") and all(env(k) for k in (
         "EXOTEL_API_KEY", "EXOTEL_API_TOKEN", "EXOTEL_ACCOUNT_SID",
-        "EXOTEL_CALLER_ID", "EXOTEL_VOICE_FLOW_URL")))
+        "EXOTEL_CALLER_ID", "EXOTEL_VOICE_FLOW_URL")) )
 
 async def place_no_reply_call(conversation: dict) -> dict:
     if conversation.get("state") == "opted_out":
@@ -25,6 +26,18 @@ async def place_no_reply_call(conversation: dict) -> dict:
     elif number.isdigit() and len(number) == 10: number = "+91" + number
     if not number.startswith("+") or len(number) < 11:
         return {"status": "failed", "provider": "exotel", "reason": "invalid_customer_phone"}
+    if flag("TWILIO_VOICE_ENABLED") and all(env(k) for k in ("TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL", "VOICE_WEBHOOK_SECRET")):
+        callback = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/twiml/{conversation.get('id', '')}?token={env('VOICE_WEBHOOK_SECRET')}"
+        endpoint = f"https://api.twilio.com/2010-04-01/Accounts/{env('TWILIO_ACCOUNT_SID')}/Calls.json"
+        try:
+            async with httpx.AsyncClient(timeout=15) as client:
+                response = await client.post(endpoint, data={"To": number, "From": env("TWILIO_CALLER_ID"), "Url": callback, "Method": "POST"}, auth=(env("TWILIO_ACCOUNT_SID"), env("TWILIO_AUTH_TOKEN")))
+            if response.status_code >= 400:
+                return {"status": "failed", "provider": "twilio", "reason": f"http_{response.status_code}"}
+            payload = response.json()
+            return {"status": "queued", "provider": "twilio", "call_sid": payload.get("sid")}
+        except (httpx.HTTPError, ValueError):
+            return {"status": "failed", "provider": "twilio", "reason": "provider_unavailable"}
     host = env("EXOTEL_API_HOST", "https://api.in.exotel.com").rstrip("/")
     url = f"{host}/v1/Accounts/{env('EXOTEL_ACCOUNT_SID')}/Calls/connect"
     data = {"From": number, "CallerId": env("EXOTEL_CALLER_ID"),
