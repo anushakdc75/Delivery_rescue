@@ -21,7 +21,7 @@ from .nlu import PROMISE
 from .security import is_admin, logger, mask_text, tenant_id
 from .store import Conflict
 from .tms import TMSClient, TMSError
-from .telegram import telegram_enabled, send_telegram_message
+from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
 
 
 @asynccontextmanager
@@ -193,7 +193,7 @@ async def ops_view(cid: str, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
     audit(tenant, c["awb"], op, "view_conversation")
     return {**row(c), "messages": c["messages"], "chat_url": f"/chat#{c['chat_token']}",
-            "timeline": service.store().events(tenant, c["awb"])}
+            "telegram_url": telegram_deep_link(c["chat_token"]), "timeline": service.store().events(tenant, c["awb"])}
 
 
 @app.post("/api/ops/conversations/{cid}/takeover")
