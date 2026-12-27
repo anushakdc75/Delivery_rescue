@@ -5,6 +5,7 @@ import asyncio
 import hmac
 import json
 import statistics
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -232,6 +233,26 @@ async def ops_ingest(body: Ingest, op: dict = Depends(operator)):
     if not op["key"]:
         raise HTTPException(409, "Set TMS_API_KEY or sign in with a TMS key to poll NDRs")
     return await service.ingest(op["key"], body.limit)
+
+
+@app.post("/api/ops/diagnostics/database")
+async def database_roundtrip(op: dict = Depends(operator)):
+    """Admin-only write/read/delete probe; never creates a shipment or customer record."""
+    if op["who"] != "admin":
+        raise HTTPException(403, "Admin access required")
+    s = service.store()
+    tenant, probe_id = "__diagnostic__", str(uuid.uuid4())
+    payload = {"probe": probe_id, "purpose": "database_roundtrip"}
+    try:
+        written = s.insert("diagnostic", tenant, probe_id, payload)
+        if not written:
+            raise HTTPException(503, "Could not create diagnostic record")
+        found = s.get("diagnostic", tenant, probe_id)
+        if not found or found[0] != payload:
+            raise HTTPException(503, "Database read-back did not match")
+        return {"status": "ok", "write": True, "read_back": True, "cleanup": "pending"}
+    finally:
+        s.delete("diagnostic", tenant, probe_id)
 
 
 @app.get("/api/ops/metrics")
