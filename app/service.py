@@ -207,6 +207,11 @@ async def tick(verify_limit: int = 5) -> dict:
                                     provider=result.get("provider", "none"),
                                     reason=result.get("reason", ""))
                             version = load(cid)[2]
+                            if result.get("provider") == "twilio" and result.get("status") == "queued":
+                                # Keep the agent state open while the live speech call is in progress.
+                                c["due_at"] = (now() + timedelta(minutes=15)).isoformat()
+                                s.update("conv", tenant, cid, c, load(cid)[2])
+                                continue
                         c.update(state="human", needs_human=True, pending=None)
                         s.event(tenant, c["awb"], "handoff_to_ops", why="no_reply_after_reminder")
                         done["handed_off"] += 1
