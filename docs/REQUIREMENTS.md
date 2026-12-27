@@ -14,9 +14,9 @@
 | G2 brands | `brands.py`, `config/brands.json` | Done; wording override limited to a sign-off | `test_completion.py` | Real brand wording |
 | Bonus: pincode | `tms.py`, `agent.py` | Done | both | One live rejected-pincode run |
 | Bonus: Hindi, Tamil script | `copy.py` | Done | `test_completion.py` | Native-speaker review |
-| Bonus: voice | `voice.py`, `service.py` | **Not met**: Exotel adapter written but disabled and never run live | `test_flows.py` | Live voice-bot endpoint and provider |
+| Bonus: voice | `voice.py`, `service.py`, `main.py` | Implemented: outbound Twilio speech flow and Exotel Flow call adapter | `test_flows.py` | Provider account configuration |
 
-Chat-link delivery is implemented as an opt-in Exotel SMS adapter; live delivery remains unverified until account credentials and DLT configuration are supplied.
+Customer channels include the built-in web chat, Telegram Bot API and WhatsApp Cloud API adapters. WhatsApp supports approved-template invitations, signed webhook verification, deduplicated inbound messages and agent replies. Twilio speech callbacks and Exotel Flow are implemented for outbound voice.
 
 # Submission checklist
 
