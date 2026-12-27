@@ -20,3 +20,11 @@ The Exotel Flow must include a Voicebot/Stream applet and a working bidirectiona
 
 ## Safe rollout
 Keep both integrations disabled until credentials, DLT template, sender ID, ExoPhone and flow are verified. Use a test shipment and test phone, confirm STOP/opt-out behaviour, then enable only for an approved small pilot. `VOICE_MOCK_ENABLED=true` is a local simulation only.
+
+## Telegram customer bot (alternative to WhatsApp)
+Create a bot with BotFather. Set TELEGRAM_ENABLED=true, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME (without @), and a random TELEGRAM_WEBHOOK_SECRET in the hosting environment. Register https://YOUR_PUBLIC_HOST/api/webhooks/telegram with Telegram setWebhook and pass the same value as secret_token. The endpoint validates Telegram's secret header, deduplicates update IDs, maps the shipment's one-time chat token to its conversation, runs the existing agent and TMS write-back, and sends replies through Bot API. The operator conversation detail returns the unique Telegram deep link when the bot username is configured.
+
+Telegram cannot initiate a private conversation with a user who has never started the bot. Share the per-shipment deep link through an approved outbound channel (such as an approved DLT SMS) or give it to an operator for customer handoff. A generic bot link is not enough to identify the shipment.
+
+## Voice-call limitation
+The existing Exotel adapter can initiate an outbound call only after a valid Exotel account, assigned caller ID, and configured Exotel Flow URL are supplied. A conversational voice agent additionally requires the provider's configured speech/streaming applet and audio endpoint; those cannot be provisioned from this repository without account access. Keep voice disabled until configured and tested on a number you control.
