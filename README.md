@@ -18,7 +18,7 @@ A multilingual NDR recovery agent for failed COD deliveries. It reads failed-del
 | **G2 — Brand configuration** | Completed: per-brand tone, supported languages, allowed actions and sign-off configuration. |
 | **Bonus — Pincode serviceability** | Completed: serviceability validation is integrated into address correction. |
 | **Bonus — Hindi and Tamil scripts** | Completed: localized customer replies include Hindi and Tamil scripts. |
-| **Customer channel** | Completed: built-in WhatsApp-style web chat and Telegram bot integration. |
+| **Customer channel** | Completed: built-in WhatsApp-style web chat, Telegram bot and WhatsApp Business Cloud API integration. |
 | **Voice channel** | Completed: outbound voice integration paths for Twilio speech callbacks and Exotel Flow. |
 
 The project includes the evaluator-compatible API routes and the operations experience required by the brief.
@@ -82,6 +82,9 @@ The WhatsApp-style customer experience is available at `/chat`. Each shipment re
 
 ### Telegram bot
 Telegram customer messaging is integrated through the Bot API. Shipment-specific deep links connect a customer's Telegram conversation to the correct NDR case. Incoming updates are authenticated, deduplicated and processed through the conversation agent, with replies delivered to the customer.
+
+### WhatsApp Business
+WhatsApp Cloud API integration supports approved-template invitations, shipment-specific customer chat links, signed webhook verification, deduplicated inbound messages and agent-powered replies through the existing TMS workflow.
 
 ### Outbound voice
 Outbound voice is integrated through Twilio speech callbacks and the Exotel Flow adapter. The voice workflow connects customer responses to the same conversation agent and TMS outcome process. Provider credentials and callback configuration are environment-managed.
