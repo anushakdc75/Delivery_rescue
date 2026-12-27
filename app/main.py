@@ -413,7 +413,9 @@ async def whatsapp_webhook(request: Request):
             continue
         if record and record[0].get("status") == "processing":
             raise HTTPException(503, "WhatsApp message is already being processed")
-        if record:
+        if record and record[0].get("status") == "reply_pending":
+            pass  # Agent work is durable; retry only the outbound reply.
+        elif record:
             data, version = record
             data.update(status="processing", from_number=sender)
             store.update("whatsapp_update", "", message_id, data, version)
@@ -425,14 +427,24 @@ async def whatsapp_webhook(request: Request):
             raise HTTPException(503, "WhatsApp message processing is already claimed")
 
         try:
-            mapping = store.get("whatsapp_contact", "", digest(sender, "whatsapp"))
-            if mapping:
-                cid = mapping[0]["cid"]
-                tenant, conversation, _ = service.load(cid)
-                if conversation.get("state") != "opted_out" and not service.is_opted_out(tenant, conversation):
-                    replies_out = await service.customer_message(cid, text_in)
-                    for reply in replies_out:
-                        await send_whatsapp_text(sender, reply)
+            latest = store.get("whatsapp_update", "", message_id)
+            if latest and latest[0].get("status") == "reply_pending":
+                replies_out = latest[0].get("replies", [])
+            else:
+                mapping = store.get("whatsapp_contact", "", digest(sender, "whatsapp"))
+                replies_out = []
+                if mapping:
+                    cid = mapping[0]["cid"]
+                    tenant, conversation, _ = service.load(cid)
+                    if conversation.get("state") != "opted_out" and not service.is_opted_out(tenant, conversation):
+                        replies_out = await service.customer_message(cid, text_in)
+                latest = store.get("whatsapp_update", "", message_id)
+                if latest:
+                    data, version = latest
+                    data.update(status="reply_pending", replies=replies_out)
+                    store.update("whatsapp_update", "", message_id, data, version)
+            for reply in replies_out:
+                await send_whatsapp_text(sender, reply)
             latest = store.get("whatsapp_update", "", message_id)
             if latest:
                 data, version = latest
@@ -440,7 +452,7 @@ async def whatsapp_webhook(request: Request):
                 store.update("whatsapp_update", "", message_id, data, version)
         except Exception as exc:
             latest = store.get("whatsapp_update", "", message_id)
-            if latest:
+            if latest and latest[0].get("status") not in ("reply_pending", "processed"):
                 data, version = latest
                 data.update(status="failed", error=type(exc).__name__)
                 store.update("whatsapp_update", "", message_id, data, version)
