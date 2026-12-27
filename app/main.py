@@ -24,7 +24,7 @@ from .tms import TMSClient, TMSError
 from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
 from .whatsapp import whatsapp_enabled, send_text as send_whatsapp_text, normalize_phone
 from xml.sax.saxutils import escape as xml_escape
-from urllib.parse import parse_qs
+from twilio.request_validator import RequestValidator
 
 
 @asynccontextmanager
@@ -381,40 +381,95 @@ async def whatsapp_webhook(request: Request):
         raise HTTPException(401, "Invalid WhatsApp webhook signature")
     try:
         payload = json.loads(raw)
-        messages = []
+        messages, statuses = [], []
         for entry in payload.get("entry", []):
             for change in entry.get("changes", []):
-                messages.extend((change.get("value") or {}).get("messages") or [])
-    except (ValueError, TypeError):
+                value = change.get("value") or {}
+                messages.extend(value.get("messages") or [])
+                statuses.extend(value.get("statuses") or [])
+    except (ValueError, TypeError, AttributeError):
         raise HTTPException(400, "Invalid WhatsApp webhook payload")
+
+    store = service.store()
+    for status in statuses:
+        message_id = str(status.get("id") or "")
+        state = str(status.get("status") or "")
+        recipient = normalize_phone(status.get("recipient_id") or "")
+        if message_id and state:
+            store.put("whatsapp_delivery_status", "", message_id,
+                      {"status": state, "recipient": recipient, "timestamp": str(status.get("timestamp") or "")})
+
     for incoming in messages:
         sender = normalize_phone(incoming.get("from", ""))
-        text_in = (incoming.get("text") or {}).get("body", "").strip()
-        message_id = str(incoming.get("id", ""))
+        text_in = str((incoming.get("text") or {}).get("body") or "").strip()
+        message_id = str(incoming.get("id") or "")
         if not sender or not text_in or not message_id:
             continue
-        s = service.store()
-        if not s.insert("whatsapp_update", "", message_id, {"from": sender}):
+
+        # A failed message can be retried. Concurrent processing is not acknowledged:
+        # Meta receives 503 and can retry instead of the message being silently lost.
+        record = store.get("whatsapp_update", "", message_id)
+        if record and record[0].get("status") == "processed":
             continue
-        mapping = s.get("whatsapp_contact", "", digest(sender, "whatsapp"))
-        if not mapping:
-            continue
-        cid = mapping[0]["cid"]
-        tenant, conversation, _ = service.load(cid)
-        if conversation.get("state") == "opted_out" or service.is_opted_out(tenant, conversation):
-            continue
-        replies_out = await service.customer_message(cid, text_in)
-        for reply in replies_out:
-            await send_whatsapp_text(sender, reply)
+        if record and record[0].get("status") == "processing":
+            raise HTTPException(503, "WhatsApp message is already being processed")
+        if record:
+            data, version = record
+            data.update(status="processing", from_number=sender)
+            store.update("whatsapp_update", "", message_id, data, version)
+        elif not store.insert("whatsapp_update", "", message_id,
+                              {"status": "processing", "from_number": sender}):
+            latest = store.get("whatsapp_update", "", message_id)
+            if latest and latest[0].get("status") == "processed":
+                continue
+            raise HTTPException(503, "WhatsApp message processing is already claimed")
+
+        try:
+            mapping = store.get("whatsapp_contact", "", digest(sender, "whatsapp"))
+            if mapping:
+                cid = mapping[0]["cid"]
+                tenant, conversation, _ = service.load(cid)
+                if conversation.get("state") != "opted_out" and not service.is_opted_out(tenant, conversation):
+                    replies_out = await service.customer_message(cid, text_in)
+                    for reply in replies_out:
+                        await send_whatsapp_text(sender, reply)
+            latest = store.get("whatsapp_update", "", message_id)
+            if latest:
+                data, version = latest
+                data.update(status="processed")
+                store.update("whatsapp_update", "", message_id, data, version)
+        except Exception as exc:
+            latest = store.get("whatsapp_update", "", message_id)
+            if latest:
+                data, version = latest
+                data.update(status="failed", error=type(exc).__name__)
+                store.update("whatsapp_update", "", message_id, data, version)
+            logger().error("WhatsApp message failed: %s", type(exc).__name__)
+            raise HTTPException(502, "WhatsApp message processing failed")
     return {"ok": True}
 
+
 # ---- Twilio speech-enabled outbound voice callbacks ----
+async def twilio_request_is_valid(request: Request) -> bool:
+    """Validate Twilio's signature against the exact configured public callback URL."""
+    auth_token = env("TWILIO_AUTH_TOKEN")
+    signature = request.headers.get("X-Twilio-Signature", "")
+    base_url = env("APP_BASE_URL").rstrip("/")
+    if not auth_token or not signature or not base_url.startswith("https://"):
+        return False
+    url = f"{base_url}{request.url.path}"
+    if request.url.query:
+        url += f"?{request.url.query}"
+    form = await request.form() if request.method == "POST" else {}
+    return RequestValidator(auth_token).validate(url, dict(form), signature)
+
+
 def voice_language(c: dict) -> str:
     return {"hi": "hi-IN", "ta": "ta-IN", "hinglish": "hi-IN"}.get(c.get("language"), "en-IN")
 
 def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
     secret = env("VOICE_WEBHOOK_SECRET")
-    action = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/respond/{cid}?token={secret}"
+    action = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/respond/{cid}"
     parts = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<Response>"]
     for line in (spoken or []):
         parts.append(f"<Say language=\"{voice_language(c)}\">{xml_escape(line)}</Say>")
@@ -427,9 +482,9 @@ def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
     return "".join(parts)
 
 @app.api_route("/api/voice/twiml/{cid}", methods=["GET", "POST"])
-async def twilio_voice_start(cid: str, request: Request, token: str = ""):
-    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
-        raise HTTPException(403, "Voice callback not authorised")
+async def twilio_voice_start(cid: str, request: Request):
+    if not flag("TWILIO_VOICE_ENABLED") or not await twilio_request_is_valid(request):
+        raise HTTPException(403, "Invalid Twilio webhook signature")
     tenant, c, _ = service.load(cid)
     if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
         return Response("<?xml version=\"1.0\"?><Response><Hangup/></Response>", media_type="application/xml")
@@ -438,12 +493,11 @@ async def twilio_voice_start(cid: str, request: Request, token: str = ""):
     return Response(voice_gather_xml(cid, c, [opening] + greeting), media_type="application/xml")
 
 @app.post("/api/voice/respond/{cid}")
-async def twilio_voice_reply(cid: str, request: Request, token: str = ""):
-    if not flag("TWILIO_VOICE_ENABLED") or not env("VOICE_WEBHOOK_SECRET") or not hmac.compare_digest(token, env("VOICE_WEBHOOK_SECRET")):
-        raise HTTPException(403, "Voice callback not authorised")
-    raw = (await request.body()).decode("utf-8", errors="replace")
-    fields = parse_qs(raw)
-    said = (fields.get("SpeechResult") or [""])[0].strip()
+async def twilio_voice_reply(cid: str, request: Request):
+    if not flag("TWILIO_VOICE_ENABLED") or not await twilio_request_is_valid(request):
+        raise HTTPException(403, "Invalid Twilio webhook signature")
+    fields = await request.form()
+    said = str(fields.get("SpeechResult") or "").strip()
     tenant, c, _ = service.load(cid)
     if c.get("state") == "opted_out" or service.is_opted_out(tenant, c):
         return Response("<?xml version=\"1.0\"?><Response><Say>We will not contact you again.</Say><Hangup/></Response>", media_type="application/xml")
