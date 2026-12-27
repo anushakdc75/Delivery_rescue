@@ -453,6 +453,39 @@ async def twilio_voice_reply(cid: str, request: Request, token: str = ""):
     _, updated, _ = service.load(cid)
     return Response(voice_gather_xml(cid, updated, replies_out), media_type="application/xml")
 
+# ---- clearly labelled provider-free demo simulation ----
+@app.post("/api/demo/simulate")
+async def demo_simulate(op: dict = Depends(operator)):
+    if op["who"] != "admin":
+        raise HTTPException(403, "Admin access required")
+    # Synthetic records only: this endpoint never calls Meta, Twilio, Exotel or the TMS.
+    return {
+        "mode": "SIMULATED DEMO — no real customer contacted; no provider API called; no TMS write performed",
+        "whatsapp": {
+            "status": "SIMULATED_DELIVERED", "awb": "DEMO-WA-1001", "customer": "Demo Customer A",
+            "messages": [
+                {"role": "agent", "text": "Hello! Your COD delivery could not be completed. Would you like to reschedule?", "channel": "WhatsApp (simulated)"},
+                {"role": "customer", "text": "Yes, tomorrow afternoon please.", "channel": "WhatsApp (simulated)"},
+                {"role": "agent", "text": "I can arrange tomorrow afternoon. Please confirm this delivery slot.", "channel": "WhatsApp (simulated)"},
+                {"role": "customer", "text": "Confirmed.", "channel": "WhatsApp (simulated)"},
+                {"role": "agent", "text": "Your request is confirmed in this demo. The real TMS write is intentionally skipped.", "channel": "WhatsApp (simulated)"}
+            ],
+            "events": ["Synthetic NDR created", "Approved-template invitation simulated", "Customer reply simulated", "Slot confirmation simulated", "TMS write-back skipped in demo"]
+        },
+        "voice": {
+            "status": "SIMULATED_CALL_COMPLETED", "awb": "DEMO-VC-2002", "customer": "Demo Customer B",
+            "transcript": [
+                {"speaker": "agent", "text": "Hello, this is Dellivery calling about your delivery. Is now a good time?"},
+                {"speaker": "customer", "text": "Yes. I was not at home earlier."},
+                {"speaker": "agent", "text": "Would you like to reschedule for tomorrow?"},
+                {"speaker": "customer", "text": "Yes, tomorrow morning."},
+                {"speaker": "agent", "text": "Thank you. Your request has been captured in this simulation. No real call or TMS update was made."}
+            ],
+            "events": ["Synthetic no-reply NDR created", "Outbound call simulated", "Speech-to-text transcript simulated", "Agent response simulated", "Call completion simulated"]
+        },
+        "guardrails": ["No real phone number used", "No external provider request", "No customer PII", "No TMS mutation", "No effect on production metrics"]
+    }
+
 # ---- ingress: TMS webhook and scheduler ----
 @app.post("/api/webhooks/ndr")
 async def webhook(request: Request, token: str = ""):
