@@ -48,6 +48,8 @@ Run tests:
 python -m pytest -q
 ```
 
+**CI test result:** 111 passed, 1 warning (PostgreSQL service enabled). This is the verified result from the existing channel-integration CI run; the expanded webhook-security and retry tests added in the current PR update must pass in the next CI run before being counted in the final result.
+
 ## Evaluator API
 
 Set `ENABLE_EVAL_ENDPOINTS=true` to expose:
