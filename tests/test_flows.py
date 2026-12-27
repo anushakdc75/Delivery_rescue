@@ -200,3 +200,38 @@ def test_opt_out_variants(env, text):
     cid = env.start()["conversation_id"]
     env.say(cid, text)
     assert env.state(cid) == "opted_out"
+
+
+
+def test_no_reply_voice_mock_attempted_once_after_reminder(env, monkeypatch):
+    from app import service
+    monkeypatch.setenv("VOICE_MOCK_ENABLED", "true")
+    cid = env.start()["conversation_id"]
+    env.clock.advance(hours=3)
+    env.client.portal.call(service.tick)  # reminder
+    env.clock.advance(hours=3)
+    env.client.portal.call(service.tick)  # mock call, then handoff
+    conversation = service.load(cid)[1]
+    assert conversation["voice_call_attempted"] is True
+    assert conversation["voice_call_status"] == "simulated"
+    assert conversation["state"] == "human"
+    events = service.store().events(service.load(cid)[0], conversation["awb"])
+    assert sum(e["type"] == "voice_call_simulated" for e in events) == 1
+    env.clock.advance(hours=3)
+    env.client.portal.call(service.tick)
+    events = service.store().events(service.load(cid)[0], conversation["awb"])
+    assert sum(e["type"] == "voice_call_simulated" for e in events) == 1
+
+
+def test_no_reply_voice_disabled_by_default(env, monkeypatch):
+    from app import service
+    monkeypatch.delenv("VOICE_MOCK_ENABLED", raising=False)
+    monkeypatch.setenv("EXOTEL_ENABLED", "false")
+    cid = env.start()["conversation_id"]
+    env.clock.advance(hours=3)
+    env.client.portal.call(service.tick)
+    env.clock.advance(hours=3)
+    env.client.portal.call(service.tick)
+    conversation = service.load(cid)[1]
+    assert "voice_call_attempted" not in conversation
+    assert conversation["state"] == "human"
