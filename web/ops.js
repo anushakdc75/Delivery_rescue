@@ -16,7 +16,7 @@ function signOut() { token = ""; sessionStorage.removeItem("ops"); selected = nu
 async function load() {
   if (!token) return;
   const p = new URLSearchParams();
-  for (const id of ["q", "state", "reason", "language"]) if ($(id).value) p.set(id, $(id).value);
+  for (const id of ["q", "state", "reason", "brand", "language"]) if ($(id).value) p.set(id, $(id).value);
   if ($("needs_human").checked) p.set("needs_human", "true");
   const [list, m] = await Promise.all([api("/api/ops/conversations?limit=200&" + p), api("/api/ops/metrics")]);
   $("login").hidden = true; $("desk").hidden = false;
@@ -25,6 +25,9 @@ async function load() {
     ["Delivered (rescued)", m.rescued], ["Rescued %", m.rescued_pct + "%"], ["Median time to resolve", mins],
     ["Need a person", m.needs_human], ["LLM cost per rescue", m.llm_cost_per_rescued_inr == null ? "no data" : "₹" + m.llm_cost_per_rescued_inr]]
     .map(([k, v]) => { const d = el("div"); d.append(el("b", v), el("span", k)); return d; }));
+  const chosen = $("brand").value;
+  $("brand").replaceChildren(...["", ...list.brands].map(b => { const o = el("option", b || "All brands"); o.value = b; return o; }));
+  $("brand").value = chosen;
   $("rows").replaceChildren(...list.items.map(c => {
     const tr = el("tr", null, c.needs_human ? "flag" : "");
     tr.tabIndex = 0; tr.setAttribute("aria-selected", c.id === selected);
@@ -55,7 +58,7 @@ async function detail() {
 
 $("loginForm").onsubmit = guard(async e => { e.preventDefault(); token = $("token").value.trim(); $("token").value = ""; await load(); sessionStorage.setItem("ops", token); });
 $("out").onclick = signOut;
-for (const id of ["q", "state", "reason", "language", "needs_human"]) $(id).oninput = guard(load);
+for (const id of ["q", "state", "reason", "brand", "language", "needs_human"]) $(id).oninput = guard(load);
 $("take").onclick = guard(async () => { await post(`/api/ops/conversations/${selected}/takeover`); await load(); });
 $("release").onclick = guard(async () => { await post(`/api/ops/conversations/${selected}/release`); await load(); });
 $("replyForm").onsubmit = guard(async e => { e.preventDefault(); const text = $("reply").value.trim(); if (!text) return; await post(`/api/ops/conversations/${selected}/messages`, { text }); $("reply").value = ""; await load(); });

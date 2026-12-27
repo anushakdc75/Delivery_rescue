@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from . import llm, nlu
-from .config import brand_config, now
+from .brands import FORMAL, brand_config
+from .config import now
 from .copy import T
 from .tms import TMSClient, TMSError, TMSUncertain
 
@@ -22,10 +23,18 @@ def say(c: dict, key: str, **values) -> str:
 
 def greeting(c: dict) -> str:
     reason = c["reason"] if c["reason"] in REASONS else "OTHER"
+    cfg = brand_config(c["brand"])
     ask_key = f"a_{reason}" if reason != "OTHER" else "ask_day"
+    if reason == "COD_NOT_READY" and "prepaid" not in cfg["allowed_actions"]:
+        ask_key = "ask_day"  # never advertise an action the brand has switched off
     text = say(c, "hello", name=(c["name"].split() or [""])[0], brand=c["brand"], awb=c["awb"],
                reason=say(c, f"r_{reason}"), ask=say(c, ask_key))
-    return text.replace("  ", " ").replace(" ,", ",")
+    text = text.replace("  ", " ").replace(" ,", ",")
+    if cfg["tone"] == "formal":
+        plain, formal = (s.split(" {")[0] for s in FORMAL[c["language"]])
+        text = text.replace(plain, formal, 1)
+    signoff = cfg.get("wording", {}).get(c["language"], {}).get("signoff")
+    return f"{text}\n{signoff}" if signoff else text
 
 
 def day_allowed(day: date, slot: str | None) -> bool:
@@ -83,11 +92,23 @@ class Turn:
             c.update(state="closed_abuse", needs_human=True, pending=None)
             self.log("closed_abusive")
             return [say(c, "abuse")]
+        if p.paid:
+            return self.handoff("customer_says_already_paid")
         if p.promise:
             c["pending"] = None
             c["state"] = "awaiting_intent"
             self.log("promise_refused")
             return [say(c, "no_promise")]
+
+        if p.special and not p.address and c["state"] != "awaiting_address":
+            # The TMS has no delivery-instruction field, so do not book and silently drop the request.
+            return self.handoff("delivery_instruction_needs_ops")
+        if p.later and not p.day:
+            c.update(pending=None, day=None, slot=None, state="awaiting_day")
+            c["later_count"] = c.get("later_count", 0) + 1
+            if c["later_count"] >= 2:
+                return self.handoff("wants_delivery_outside_window")
+            return [say(c, "bad_day")]
 
         pending = c.get("pending")
         if pending:
@@ -149,6 +170,12 @@ class Turn:
 
     def schedule(self, day: date | None, slot: str | None) -> list[str]:
         c = self.c
+        if c.get("pin_rejected"):
+            c["pin_strikes"] += 1
+            if c["pin_strikes"] >= 3:
+                return self.handoff("pincode_not_corrected")
+            c["state"] = "awaiting_address"
+            return [say(c, "bad_pin")]
         day = day or (date.fromisoformat(c["day"]) if c.get("day") else None)
         slot = slot or c.get("slot")
         if day and not day_allowed(day, slot):
@@ -193,9 +220,11 @@ class Turn:
                 return self.handoff("pincode_check_unavailable")
         if not ok:
             merged["pincode"] = ""
+            c.update(pin_rejected=True, pending=None, day=None, slot=None)
             c["pin_strikes"] += 1
             self.log("pincode_rejected")
             return self.handoff("pincode_rejected_repeatedly") if c["pin_strikes"] >= 3 else [say(c, "bad_pin")]
+        c["pin_rejected"] = False
         if not merged["landmark"] and not c.get("asked_landmark"):
             c["asked_landmark"] = True
             return [say(c, "need_landmark")]

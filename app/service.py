@@ -8,7 +8,8 @@ from datetime import datetime, timedelta
 from weakref import WeakValueDictionary
 
 from . import agent
-from .config import brand_config, env, now
+from .brands import brand_config
+from .config import env, now
 from .security import digest, logger, tenant_id
 from .store import Conflict, Store
 from .tms import TMSClient, TMSError
@@ -75,8 +76,9 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     customer, address = ndr.get("customer") or {}, ndr.get("address") or {}
     brand = str(ndr.get("brand") or "")
     lang = LANGS.get(str(customer.get("preferred_language") or "").lower(), "en")
-    if lang not in brand_config(brand)["languages"]:
-        lang = "en"
+    allowed = brand_config(brand)["languages"]
+    if lang not in allowed:
+        lang = "en" if "en" in allowed else allowed[0]
     contact = digest(str(customer.get("phone") or awb), "contact")
     c = {"id": cid, "chat_token": secrets.token_urlsafe(24), "awb": awb, "ndr_id": ndr_id, "brand": brand,
          "reason": str(ndr.get("reason_code") or "OTHER").upper(), "name": str(customer.get("name") or ""),
@@ -116,6 +118,10 @@ async def customer_message(cid: str, text: str) -> list[str]:
         c["due_at"] = (now() + reminder_delay()).isoformat()
         # Persist receipt first: a crash mid-write must not lose the message.
         version = store().update("conv", tenant, cid, c, version)
+        if c["state"] != "opted_out" and is_opted_out(tenant, c):
+            # STOP sent in another shipment's chat covers this one too.
+            c.update(state="opted_out", pending=None)
+            store().event(tenant, c["awb"], "suppressed_opted_out")
         async with TMSClient(c["tms_key"], store()) as tms:
             replies = await agent.Turn(c, tms, store()).run(text)
         for reply in replies:
@@ -123,6 +129,10 @@ async def customer_message(cid: str, text: str) -> list[str]:
             store().event(tenant, c["awb"], "agent_message", state=c["state"])
         store().update("conv", tenant, cid, c, version)
         return replies
+
+
+def is_opted_out(tenant: str, c: dict) -> bool:
+    return bool(store().get("optout", tenant, c["contact_hash"]))
 
 
 def change(cid: str, edit) -> dict:

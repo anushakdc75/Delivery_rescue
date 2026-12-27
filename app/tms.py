@@ -5,6 +5,8 @@ import asyncio
 import hashlib
 import json
 import random
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -40,6 +42,20 @@ def rows_of(data: Any) -> list[dict]:
         if isinstance(data.get(key), list):
             return data[key]
     return [data] if data.get("awb") else []
+
+
+def retry_after(value: str | None, default: float = 2.0, cap: float = 30.0) -> float:
+    """Retry-After is either seconds or an HTTP date; never crash on it, never wait unbounded."""
+    if not value:
+        return default
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = (parsedate_to_datetime(value) - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError):
+            return default
+    return min(max(seconds, 0.0), cap) if seconds == seconds else default
 
 
 class TMSClient:
@@ -78,7 +94,7 @@ class TMSClient:
                 last = type(e).__name__
             else:
                 if r.status_code == 429:
-                    await asyncio.sleep(min(float(r.headers.get("Retry-After", "2")), 30))
+                    await asyncio.sleep(retry_after(r.headers.get("Retry-After")))
                     last = "429"
                     continue
                 if r.status_code < 400:
@@ -178,7 +194,7 @@ class TMSClient:
                     self._finish(intent_id, intent, version, "confirmed")
                     return "written"
                 if r.status_code == 429:
-                    await asyncio.sleep(min(float(r.headers.get("Retry-After", "2")), 30))
+                    await asyncio.sleep(retry_after(r.headers.get("Retry-After")))
                     continue
                 if r.status_code < 500:
                     if ambiguous:

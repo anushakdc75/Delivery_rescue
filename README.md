@@ -4,7 +4,9 @@ A multilingual NDR recovery agent for failed COD deliveries. It reads failed-del
 
 ## Project status
 
-Local tests: **56 passed, 1 skipped** against the local test environment. This does not establish live TMS integration or production readiness.
+- Automated tests: **105 passed, 1 skipped** (the skip is the PostgreSQL test, which needs `TEST_DATABASE_URL`). All use a mock TMS.
+- Hosted TMS: the author reports verifying reschedule, refusal to RTO, and STOP. Those runs predate the latest changes. A lost write response has only been tested against the mock.
+- Requirement by requirement: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
 ## Quick start
 
@@ -46,9 +48,16 @@ STOP requests and abusive interactions must be handled safely.
 
 ## Evaluation
 
-The archived evaluation report records 300/300 expected outcomes with the LLM disabled and a mock TMS.
+```bash
+python eval/run_eval.py                      # 12 synthetic smoke cases
+python eval/run_eval.py path/to/sample_conversations.jsonl
+```
 
-Important: the underlying 300-case dataset is not included in this repository. The score was obtained using templated cases available during development and must not be treated as evidence of accuracy on unseen customers.
+On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 261/265, incorrect writes 0/300. **The rules were written with these cases in view, so this is a regression check, not accuracy on unseen customers.** The dataset is not committed.
+
+## Brand configuration
+
+`config/brands.json` sets `tone` (friendly or formal salutation), `languages`, `allowed_actions` and a per-language `signoff` for each brand. Unlisted brands use `default`. An invalid brand entry hands every action to a person; an invalid default stops the app.
 
 ## Documentation
 
@@ -59,17 +68,15 @@ Important: the underlying 300-case dataset is not included in this repository. T
 - Deployment: `docs/DEPLOYMENT.md`
 - Walkthrough: `docs/WALKTHROUGH.md`
 
-## Remaining verification and limitations
+## Known limitations
 
-- Live TMS sandbox integration has not yet been verified.
-- Production deployment has not yet been completed.
-- PostgreSQL production configuration still needs verification.
-- Customer messaging is web chat only; WhatsApp and SMS are not implemented. A mock-only no-reply voice-call hook is available for deterministic testing (`VOICE_MOCK_ENABLED=true`). Live Exotel voice-bot calling is not implemented; it requires a deployed bidirectional WebSocket voice endpoint. Keep `EXOTEL_ENABLED=false`.
-- Reminder delivery depends on scheduled polling or webhook execution.
-- Brand tone configuration is not fully applied.
-- Real LLM API behaviour and cost per rescued shipment are unverified.
-- Operations authentication uses shared credentials rather than individual accounts and MFA.
-- Load testing and data-retention/deletion procedures remain to be completed.
+- Customer channel is web chat only, and nothing sends the customer the link. Reminders appear only inside the chat.
+- Delivery-instruction requests (office, guard, neighbour) and "already paid" go to a person; the TMS has no field for them.
+- Voice is a mock. Live Exotel calling needs a bidirectional WebSocket voice endpoint that does not exist. Keep `EXOTEL_ENABLED=false`.
+- The LLM fallback has never run against the real API, so model cost per rescue is unmeasured.
+- Operations login uses shared tokens. No per-user accounts, MFA, rate limiting on login or chat, retention job or key rotation.
+- No load test. Lists and metrics decrypt every conversation.
+- Vercel's own request logs may record chat and webhook tokens that appear in URLs.
 
 ## License
 

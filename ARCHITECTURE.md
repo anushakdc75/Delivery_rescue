@@ -31,6 +31,10 @@ TMS  --poll / webhook-->  service ----> policy (agent.py) <---- nlu.py (rules)
 
 **Concurrency.** An in-process lock per conversation, optimistic versions on documents, and the intent ledger. Across instances a simultaneous second message gets HTTP 409 and writes nothing.
 
+**STOP.** Stored against a keyed hash of the phone number, and checked on every inbound message, reminder and operator action, so it covers the customer's other shipments under the same TMS account.
+
+**Brands.** `brands.py` validates `config/brands.json`; the greeting and policy read it.
+
 ## Modules
 
 | File | Job |
@@ -40,6 +44,8 @@ TMS  --poll / webhook-->  service ----> policy (agent.py) <---- nlu.py (rules)
 | `app/agent.py` | state machine; the only caller of `TMSClient.write` besides opt-out retry |
 | `app/nlu.py` | four-language parsing |
 | `app/copy.py` | all customer wording |
+| `app/brands.py` | per-brand settings and validation |
+| `app/voice.py` | mock-only voice boundary |
 | `app/tms.py` | TMS client |
 | `app/store.py` | SQLite/PostgreSQL store |
 | `app/security.py` | encryption, identity, redaction |

@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -54,6 +55,12 @@ async def secure_headers(request: Request, call_next):
                              "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
                              "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"})
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    # The default response echoes the submitted values, which can include a TMS key or an address.
+    return JSONResponse({"detail": [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]}, status_code=422)
 
 
 @app.exception_handler(service.NotFound)
@@ -167,6 +174,7 @@ def row(c: dict) -> dict:
 async def ops_list(state: str = "", reason: str = "", language: str = "", brand: str = "", q: str = "",
                    needs_human: bool = False, offset: int = 0, limit: int = 50, op: dict = Depends(operator)):
     rows = [row(c) for _, _, c in service.store().list("conv", op["tenant"])]
+    brands = sorted({r["brand"] for r in rows if r["brand"]})
     for name, value in (("state", state), ("reason", reason), ("language", language), ("brand", brand)):
         if value:
             rows = [r for r in rows if r[name] == value]
@@ -176,7 +184,7 @@ async def ops_list(state: str = "", reason: str = "", language: str = "", brand:
         rows = [r for r in rows if r["needs_human"]]
     rows.sort(key=lambda r: r["created_at"], reverse=True)
     offset, limit = max(offset, 0), max(1, min(limit, 200))
-    return {"total": len(rows), "items": rows[offset:offset + limit]}
+    return {"total": len(rows), "brands": brands, "items": rows[offset:offset + limit]}
 
 
 @app.get("/api/ops/conversations/{cid}")
@@ -190,7 +198,7 @@ async def ops_view(cid: str, op: dict = Depends(operator)):
 @app.post("/api/ops/conversations/{cid}/takeover")
 async def takeover(cid: str, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
-    if c["state"] == "opted_out":
+    if c["state"] == "opted_out" or service.is_opted_out(tenant, c):
         raise HTTPException(409, "Customer opted out")
     async with service.lock_for(cid):
         service.change(cid, lambda t, x: x.update(state="human", needs_human=True, pending=None))
@@ -201,6 +209,8 @@ async def takeover(cid: str, op: dict = Depends(operator)):
 @app.post("/api/ops/conversations/{cid}/release")
 async def release(cid: str, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
+    if service.is_opted_out(tenant, c):
+        raise HTTPException(409, "Customer opted out")
     if c["state"] != "human":
         raise HTTPException(409, "Not under human takeover")
     async with service.lock_for(cid):
@@ -212,6 +222,8 @@ async def release(cid: str, op: dict = Depends(operator)):
 @app.post("/api/ops/conversations/{cid}/messages")
 async def ops_send(cid: str, body: Text, op: dict = Depends(operator)):
     tenant, c = owned(cid, op)
+    if service.is_opted_out(tenant, c):
+        raise HTTPException(409, "Customer opted out")
     if c["state"] != "human":
         raise HTTPException(409, "Take over the conversation first")
     if PROMISE.search(body.text):
