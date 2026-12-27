@@ -14,6 +14,7 @@ from .security import digest, logger, tenant_id
 from .store import Conflict, Store
 from .tms import TMSClient, TMSError
 from .voice import place_no_reply_call, voice_enabled
+from .sms import send_chat_link, sms_enabled
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -85,7 +86,7 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     contact = digest(str(customer.get("phone") or awb), "contact")
     c = {"id": cid, "chat_token": secrets.token_urlsafe(24), "awb": awb, "ndr_id": ndr_id, "brand": brand,
          "reason": str(ndr.get("reason_code") or "OTHER").upper(), "name": str(customer.get("name") or ""),
-         "contact_hash": contact, "city": str(address.get("city") or ""),
+         "contact_hash": contact, "customer_phone": str(customer.get("phone") or ""), "city": str(address.get("city") or ""),
          "payment_mode": str(ndr.get("payment_mode") or "").upper(), "tms_key": key, "language": lang,
          "state": "awaiting_intent", "messages": [], "pending": None, "partial": None, "day": None, "slot": None,
          "strikes": 0, "pin_strikes": 0, "reminded": False, "needs_human": False, "outcome": None,
@@ -102,6 +103,19 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     s.insert("chat", "", c["chat_token"], {"cid": cid})
     s.event(tenant, awb, "conversation_started" if first else "suppressed_opted_out",
             reason=c["reason"], conversation=cid)
+    if first and c.get("customer_phone") and sms_enabled() and not s.get("optout", tenant, contact):
+        c["sms_invitation_status"] = "pending"
+        _, c, version = load(cid)
+        s.update("conv", tenant, cid, c, version)
+        base = env("APP_BASE_URL").rstrip("/")
+        link = f"{base}/chat#{c['chat_token']}"
+        sms_result = await send_chat_link(c["customer_phone"], link)
+        _, c, version = load(cid)
+        c["sms_invitation_status"] = sms_result["status"]
+        c["sms_invitation_attempted"] = True
+        s.update("conv", tenant, cid, c, version)
+        s.event(tenant, awb, "chat_link_sms_" + sms_result["status"],
+                provider=sms_result.get("provider", "exotel"), reason=sms_result.get("reason", ""))
     return c, first
 
 

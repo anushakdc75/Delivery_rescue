@@ -16,7 +16,7 @@
 | Bonus: Hindi, Tamil script | `copy.py` | Done | `test_completion.py` | Native-speaker review |
 | Bonus: voice | `voice.py`, `service.py` | **Not met**: mock only, and the bonus must work live | `test_flows.py` | Live voice-bot endpoint and provider |
 
-Also not met: a way to deliver the chat link to a customer.
+Chat-link delivery is implemented as an opt-in Exotel SMS adapter; live delivery remains unverified until account credentials and DLT configuration are supplied.
 
 # Submission checklist
 

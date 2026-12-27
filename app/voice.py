@@ -1,27 +1,44 @@
-"""Safe outbound voice-call boundary.
-
-The mock provider records an attempted call for deterministic demos/tests.
-Live Exotel calls are intentionally not implemented here: Exotel's voice-bot
-flow requires a separately deployed bidirectional WebSocket endpoint.
-"""
+"""Exotel outbound voice integration."""
 from __future__ import annotations
-
+import httpx
 from .config import env, flag
 
-
 def voice_enabled() -> bool:
-    # Never enable live calling just because credentials happen to exist.
-    return flag("VOICE_MOCK_ENABLED") or flag("EXOTEL_ENABLED")
-
+    return flag("VOICE_MOCK_ENABLED") or (flag("EXOTEL_ENABLED") and all(env(k) for k in (
+        "EXOTEL_API_KEY", "EXOTEL_API_TOKEN", "EXOTEL_ACCOUNT_SID",
+        "EXOTEL_CALLER_ID", "EXOTEL_VOICE_FLOW_URL")))
 
 async def place_no_reply_call(conversation: dict) -> dict:
-    """Return a provider result; this implementation is deliberately mock-only."""
-    if flag("EXOTEL_ENABLED"):
-        return {"status": "blocked", "provider": "exotel",
-                "reason": "Live voice bot endpoint is not configured"}
-    if not flag("VOICE_MOCK_ENABLED"):
-        return {"status": "disabled", "provider": "none"}
     if conversation.get("state") == "opted_out":
-        return {"status": "suppressed", "provider": "mock", "reason": "opted_out"}
-    return {"status": "simulated", "provider": "mock",
-            "destination": "masked", "reason": "no_reply_after_reminder"}
+        return {"status": "suppressed", "provider": "exotel", "reason": "opted_out"}
+    if flag("VOICE_MOCK_ENABLED") and not flag("EXOTEL_ENABLED"):
+        return {"status": "simulated", "provider": "mock", "destination": "masked",
+                "reason": "no_reply_after_reminder"}
+    if not voice_enabled():
+        return {"status": "not_configured", "provider": "exotel",
+                "reason": "missing_credentials_caller_id_or_voice_flow"}
+    phone = str(conversation.get("customer_phone") or "")
+    if not phone:
+        return {"status": "not_configured", "provider": "exotel", "reason": "customer_phone_missing"}
+    number = phone.strip().replace(" ", "").replace("-", "")
+    if number.startswith("0"): number = "+91" + number[1:]
+    elif number.isdigit() and len(number) == 10: number = "+91" + number
+    if not number.startswith("+") or len(number) < 11:
+        return {"status": "failed", "provider": "exotel", "reason": "invalid_customer_phone"}
+    host = env("EXOTEL_API_HOST", "https://api.in.exotel.com").rstrip("/")
+    url = f"{host}/v1/Accounts/{env('EXOTEL_ACCOUNT_SID')}/Calls/connect"
+    data = {"From": number, "CallerId": env("EXOTEL_CALLER_ID"),
+            "Url": env("EXOTEL_VOICE_FLOW_URL"), "CallType": "trans",
+            "TimeLimit": env("EXOTEL_VOICE_TIME_LIMIT", "90"),
+            "TimeOut": env("EXOTEL_VOICE_TIMEOUT", "30")}
+    if env("EXOTEL_STATUS_CALLBACK_URL"): data["StatusCallback"] = env("EXOTEL_STATUS_CALLBACK_URL")
+    try:
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.post(url, data=data, auth=(env("EXOTEL_API_KEY"), env("EXOTEL_API_TOKEN")))
+        if response.status_code >= 400:
+            return {"status": "failed", "provider": "exotel", "reason": f"http_{response.status_code}"}
+        payload = response.json()
+        call_sid = (payload.get("Call", {}) or payload.get("call", {})).get("Sid")
+        return {"status": "queued", "provider": "exotel", "call_sid": call_sid}
+    except (httpx.HTTPError, ValueError):
+        return {"status": "failed", "provider": "exotel", "reason": "provider_unavailable"}
