@@ -18,7 +18,7 @@ python scripts/smoke_live.py [--app-url https://your-app]     # needs internet; 
 `test_completion.py` covers STOP across shipments, unsupported requests, next week, rejected pincodes, native-script greetings, brand configuration and TMS limits. `test_eval.py` runs the harness.
 
 ## Results (27 Dec 2026)
-- `pytest`: 105 passed, 1 skipped (`test_postgres.py` without `TEST_DATABASE_URL`).
+- Previous verified channel-integration CI run: **111 passed, 1 warning** (PostgreSQL service enabled). The additional WhatsApp retry and Twilio signature tests in the current PR update are pending the next CI run.
 - Pilot samples: outcomes 300/300, language 261/265, incorrect writes 0/300. Seen during development.
 - Synthetic fixture: 12/12. Smoke test only.
 - Not tested: real LLM API, Docker build, live voice, load. No linter is configured.
