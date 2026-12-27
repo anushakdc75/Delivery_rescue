@@ -411,7 +411,7 @@ async def whatsapp_webhook(request: Request):
         record = store.get("whatsapp_update", "", message_id)
         if record and record[0].get("status") == "processed":
             continue
-        if record and record[0].get("status") == "processing":
+        if record and record[0].get("status") in ("processing", "sending"):
             raise HTTPException(503, "WhatsApp message is already being processed")
         if record and record[0].get("status") == "reply_pending":
             pass  # Agent work is durable; retry only the outbound reply.
@@ -443,6 +443,11 @@ async def whatsapp_webhook(request: Request):
                     data, version = latest
                     data.update(status="reply_pending", replies=replies_out)
                     store.update("whatsapp_update", "", message_id, data, version)
+            latest = store.get("whatsapp_update", "", message_id)
+            if latest:
+                data, version = latest
+                data.update(status="sending")
+                store.update("whatsapp_update", "", message_id, data, version)
             for reply in replies_out:
                 await send_whatsapp_text(sender, reply)
             latest = store.get("whatsapp_update", "", message_id)
@@ -452,9 +457,10 @@ async def whatsapp_webhook(request: Request):
                 store.update("whatsapp_update", "", message_id, data, version)
         except Exception as exc:
             latest = store.get("whatsapp_update", "", message_id)
-            if latest and latest[0].get("status") not in ("reply_pending", "processed"):
+            if latest and latest[0].get("status") != "processed":
                 data, version = latest
-                data.update(status="failed", error=type(exc).__name__)
+                data.update(status="reply_pending" if "replies" in data else "failed",
+                            error=type(exc).__name__)
                 store.update("whatsapp_update", "", message_id, data, version)
             logger().error("WhatsApp message failed: %s", type(exc).__name__)
             raise HTTPException(502, "WhatsApp message processing failed")
