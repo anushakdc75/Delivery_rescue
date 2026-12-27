@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from . import service
 from .config import ROOT, env, flag
 from .nlu import PROMISE
-from .security import is_admin, logger, mask_text, tenant_id
+from .security import is_admin, logger, mask_text, tenant_id, digest
 from .store import Conflict
 from .tms import TMSClient, TMSError
 from .telegram import telegram_enabled, send_telegram_message, telegram_deep_link
@@ -396,7 +396,7 @@ async def whatsapp_webhook(request: Request):
         s = service.store()
         if not s.insert("whatsapp_update", "", message_id, {"from": sender}):
             continue
-        mapping = s.get("whatsapp_contact", "", sender)
+        mapping = s.get("whatsapp_contact", "", digest(sender, "whatsapp"))
         if not mapping:
             continue
         cid = mapping[0]["cid"]
