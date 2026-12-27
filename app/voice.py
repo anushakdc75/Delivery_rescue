@@ -5,7 +5,7 @@ from .config import env, flag
 
 def voice_enabled() -> bool:
     return flag("VOICE_MOCK_ENABLED") or (flag("TWILIO_VOICE_ENABLED") and all(env(k) for k in (
-        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL", "VOICE_WEBHOOK_SECRET"))) or (flag("EXOTEL_ENABLED") and all(env(k) for k in (
+        "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_CALLER_ID", "APP_BASE_URL"))) or (flag("EXOTEL_ENABLED") and all(env(k) for k in (
         "EXOTEL_API_KEY", "EXOTEL_API_TOKEN", "EXOTEL_ACCOUNT_SID",
         "EXOTEL_CALLER_ID", "EXOTEL_VOICE_FLOW_URL")) )
 
