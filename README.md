@@ -1,6 +1,6 @@
 # Dellivery Rescue
 
-A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through web chat in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover.
+A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through web chat or an optional Telegram bot in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover. Optional outbound voice integrations support Twilio speech recognition/replies or an Exotel Flow.
 
 ## Project status
 
@@ -59,7 +59,46 @@ On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 2
 
 `config/brands.json` sets `tone` (friendly or formal salutation), `languages`, `allowed_actions` and a per-language `signoff` for each brand. Unlisted brands use `default`. An invalid brand entry hands every action to a person; an invalid default stops the app.
 
-## Documentation
+## Customer messaging integrations
+
+### Web chat
+
+The built-in customer chat is available at `/chat`. Each shipment conversation has an unguessable chat token; the operator detail API returns the corresponding chat URL.
+
+### Telegram bot
+
+Telegram is an optional customer channel. It is **disabled by default** and requires a Telegram bot created with [@BotFather](https://t.me/BotFather).
+
+Set these server-side environment variables:
+
+- `TELEGRAM_ENABLED=true`
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_BOT_USERNAME` (without the leading `@`)
+- `TELEGRAM_WEBHOOK_SECRET` (a long random secret)
+
+Register `https://YOUR_PUBLIC_HOST/api/webhooks/telegram` with Telegram's `setWebhook` API. Pass the same value as `secret_token`; Telegram sends it in the `X-Telegram-Bot-Api-Secret-Token` header. The webhook validates this header, deduplicates update IDs, connects a Telegram chat to the shipment using its one-time deep-link token, and sends customer messages through the existing conversation agent and TMS write-back flow.
+
+The operator conversation detail includes a `telegram_url` when `TELEGRAM_BOT_USERNAME` is configured. Share that shipment-specific link with the customer through an approved channel. Telegram bots cannot start a private conversation with a customer who has not opened the bot first. A generic bot username link does not identify a shipment.
+
+### Outbound voice
+
+Voice is also **disabled by default**. The scheduler makes at most one no-reply call attempt after the configured reminder, then hands the case to operations unless a Twilio speech call has been queued.
+
+**Twilio speech integration** uses Twilio Calls API and authenticated TwiML callbacks. Twilio Gather transcribes the customer's speech; the transcript is passed into the same conversation agent/TMS workflow and the response is spoken back. Configure:
+
+- `TWILIO_VOICE_ENABLED=true`
+- `TWILIO_ACCOUNT_SID`
+- `TWILIO_AUTH_TOKEN`
+- `TWILIO_CALLER_ID` (a voice-enabled number permitted for the destination)
+- `APP_BASE_URL` (public HTTPS application URL)
+- `VOICE_WEBHOOK_SECRET` (a long random secret)
+
+Twilio calls the authenticated `/api/voice/twiml/{conversation_id}` and `/api/voice/respond/{conversation_id}` callbacks. Test only with a number you control and confirm your Twilio account supports calls to the destination country before enabling.
+
+**Exotel** remains available through its configured Flow adapter. It requires Exotel credentials, an assigned ExoPhone and a working Exotel Flow URL. A conversational Exotel voice experience also requires a configured Voicebot/Stream applet and provider-side audio endpoint.
+
+Neither provider integration should be described as live-tested until credentials are configured and an end-to-end call is completed. Keep voice disabled in production until the caller ID, callback URLs, consent and opt-out handling have been verified.
+
 
 - Architecture: `ARCHITECTURE.md`
 - Discovery: `docs/discovery.md`
@@ -70,7 +109,7 @@ On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 2
 
 ## Known limitations
 
-- Customer channels: secure web chat plus an optional Telegram Bot API webhook. Telegram requires bot credentials, webhook registration, and a per-shipment deep link shared with the customer; the bot cannot initiate a private chat before the customer starts it.
+- Live messaging and voice delivery depend on external provider accounts and configuration. Telegram and voice integrations are optional and remain disabled until explicitly configured.
 - Delivery-instruction requests (office, guard, neighbour) and "already paid" go to a person; the TMS has no field for them.
 - Outbound voice supports optional Twilio speech Gather callbacks (requires Twilio credentials, a voice-enabled caller ID, public callback URL and webhook secret) or an Exotel Flow adapter. Neither provider is live-tested without account credentials; Exotel conversational voice still depends on a configured provider Voicebot/Stream flow.
 - The LLM fallback has never run against the real API, so model cost per rescue is unmeasured.
