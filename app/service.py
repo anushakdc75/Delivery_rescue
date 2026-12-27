@@ -15,6 +15,7 @@ from .store import Conflict, Store
 from .tms import TMSClient, TMSError
 from .voice import place_no_reply_call, voice_enabled
 from .sms import send_chat_link, sms_enabled
+from .whatsapp import send_template_invitation, whatsapp_enabled
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -101,6 +102,8 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
     s.insert("conv", tenant, cid, c)
     s.insert("ref", "", cid, {"tenant": tenant})
     s.insert("chat", "", c["chat_token"], {"cid": cid})
+    if c.get("customer_phone") and not s.get("optout", tenant, contact):
+        s.put("whatsapp_contact", "", contact, {"cid": cid, "tenant": tenant})
     s.event(tenant, awb, "conversation_started" if first else "suppressed_opted_out",
             reason=c["reason"], conversation=cid)
     if first and c.get("customer_phone") and sms_enabled() and not s.get("optout", tenant, contact):
@@ -116,6 +119,16 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
         s.update("conv", tenant, cid, c, version)
         s.event(tenant, awb, "chat_link_sms_" + sms_result["status"],
                 provider=sms_result.get("provider", "exotel"), reason=sms_result.get("reason", ""))
+    if first and c.get("customer_phone") and whatsapp_enabled() and not s.get("optout", tenant, contact):
+        base = env("APP_BASE_URL").rstrip("/")
+        wa_result = await send_template_invitation(c["customer_phone"], f"{base}/chat#{c['chat_token']}")
+        _, c, version = load(cid)
+        c["whatsapp_invitation_status"] = wa_result["status"]
+        c["whatsapp_invitation_attempted"] = True
+        s.update("conv", tenant, cid, c, version)
+        s.event(tenant, awb, "whatsapp_invitation_" + wa_result["status"],
+                provider="whatsapp", reason=wa_result.get("reason", ""))
+
     return c, first
 
 
