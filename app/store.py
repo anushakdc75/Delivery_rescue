@@ -62,6 +62,13 @@ class Store:
                     cur.execute("ROLLBACK")
                     raise
 
+    def close(self) -> None:
+        """Close the underlying database connection."""
+        with self.lock:
+            if self.conn is not None:
+                self.conn.close()
+                self.conn = None
+
     @staticmethod
     def _seal(data: dict) -> str:
         return fernet().encrypt(json.dumps(data).encode()).decode()

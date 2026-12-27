@@ -33,7 +33,10 @@ def store() -> Store:
 
 def reset_store(value: Store | None = None):
     global _store
+    previous = _store
     _store = value
+    if previous is not None and previous is not value:
+        previous.close()
 
 
 def lock_for(cid: str) -> asyncio.Lock:

@@ -126,6 +126,7 @@ def main(path: str, out: Path, price_in: float | None, price_out: float | None):
             if why:
                 failures.append({"id": case["conversation_id"], "why": why})
 
+        service.reset_store(None)
     cost, note = None, "No LLM calls were made, so there is no model cost to estimate."
     if sum(tokens):
         if price_in is None or price_out is None:
