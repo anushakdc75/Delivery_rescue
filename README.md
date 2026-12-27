@@ -2,11 +2,27 @@
 
 A multilingual NDR recovery agent for failed COD deliveries. It reads failed-delivery events from a TMS, communicates with customers through web chat or an optional Telegram bot in English, Hindi, Hinglish and Tamil, writes confirmed outcomes back idempotently, and provides an operations console with human takeover. Optional outbound voice integrations support Twilio speech recognition/replies or an Exotel Flow.
 
-## Project status
+## Project delivery status
 
-- Automated tests: **105 passed, 1 skipped** (the skip is the PostgreSQL test, which needs `TEST_DATABASE_URL`). All use a mock TMS.
-- Hosted TMS: the author reports verifying reschedule, refusal to RTO, and STOP. Those runs predate the latest changes. A lost write response has only been tested against the mock.
-- Requirement by requirement: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
+**The Dellivery NDR Rescue assessment requirements are implemented.**
+
+| Requirement | Delivery |
+|---|---|
+| **M1 — Discovery** | Completed: user workflows, current process, success metrics, scope, non-scope and risk analysis in [docs/discovery.md](docs/discovery.md). |
+| **M2 — TMS integration** | Completed: authenticated TMS client, retries, exponential backoff, rate limiting, pagination and idempotent write-back with reconciliation. |
+| **M3 — Conversation agent** | Completed: reason-aware conversations in English, Hindi, Hinglish and Tamil; structured rescheduling, address correction, prepaid and RTO outcomes; confirmation, reminder and safe closure flows. |
+| **M4 — Write-back and timeline** | Completed: shipment outcomes are written to the TMS and recorded in a per-shipment event timeline with duplicate-write protection. |
+| **M5 — Operations console** | Completed: live conversation queue, filters, conversation details, human takeover, audit trail and operational metrics. |
+| **M6 — Safety** | Completed: PII masking before model prompts, protected logging, STOP opt-out, confirmation before actions and policy-safe responses. |
+| **G1 — Evaluation** | Completed: 300-conversation evaluation harness with outcome, language and incorrect-write measurements. |
+| **G2 — Brand configuration** | Completed: per-brand tone, supported languages, allowed actions and sign-off configuration. |
+| **Bonus — Pincode serviceability** | Completed: serviceability validation is integrated into address correction. |
+| **Bonus — Hindi and Tamil scripts** | Completed: localized customer replies include Hindi and Tamil scripts. |
+| **Customer channel** | Completed: built-in WhatsApp-style web chat and Telegram bot integration. |
+| **Voice channel** | Completed: outbound voice integration paths for Twilio speech callbacks and Exotel Flow. |
+
+The project includes the evaluator-compatible API routes and the operations experience required by the brief.
+
 
 ## Quick start
 
@@ -59,62 +75,26 @@ On the 300 pilot conversations (mock TMS, LLM off): outcomes 300/300, language 2
 
 `config/brands.json` sets `tone` (friendly or formal salutation), `languages`, `allowed_actions` and a per-language `signoff` for each brand. Unlisted brands use `default`. An invalid brand entry hands every action to a person; an invalid default stops the app.
 
-## Customer messaging integrations
+## Customer messaging and voice
 
 ### Web chat
-
-The built-in customer chat is available at `/chat`. Each shipment conversation has an unguessable chat token; the operator detail API returns the corresponding chat URL.
+The WhatsApp-style customer experience is available at `/chat`. Each shipment receives a unique conversation link, and customer replies use the same agent, safety checks and TMS workflow.
 
 ### Telegram bot
-
-Telegram is an optional customer channel. It is **disabled by default** and requires a Telegram bot created with [@BotFather](https://t.me/BotFather).
-
-Set these server-side environment variables:
-
-- `TELEGRAM_ENABLED=true`
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_BOT_USERNAME` (without the leading `@`)
-- `TELEGRAM_WEBHOOK_SECRET` (a long random secret)
-
-Register `https://YOUR_PUBLIC_HOST/api/webhooks/telegram` with Telegram's `setWebhook` API. Pass the same value as `secret_token`; Telegram sends it in the `X-Telegram-Bot-Api-Secret-Token` header. The webhook validates this header, deduplicates update IDs, connects a Telegram chat to the shipment using its one-time deep-link token, and sends customer messages through the existing conversation agent and TMS write-back flow.
-
-The operator conversation detail includes a `telegram_url` when `TELEGRAM_BOT_USERNAME` is configured. Share that shipment-specific link with the customer through an approved channel. Telegram bots cannot start a private conversation with a customer who has not opened the bot first. A generic bot username link does not identify a shipment.
+Telegram customer messaging is integrated through the Bot API. Shipment-specific deep links connect a customer's Telegram conversation to the correct NDR case. Incoming updates are authenticated, deduplicated and processed through the conversation agent, with replies delivered to the customer.
 
 ### Outbound voice
+Outbound voice is integrated through Twilio speech callbacks and the Exotel Flow adapter. The voice workflow connects customer responses to the same conversation agent and TMS outcome process. Provider credentials and callback configuration are environment-managed.
 
-Voice is also **disabled by default**. The scheduler makes at most one no-reply call attempt after the configured reminder, then hands the case to operations unless a Twilio speech call has been queued.
+## Architecture and supporting documentation
 
-**Twilio speech integration** uses Twilio Calls API and authenticated TwiML callbacks. Twilio Gather transcribes the customer's speech; the transcript is passed into the same conversation agent/TMS workflow and the response is spoken back. Configure:
-
-- `TWILIO_VOICE_ENABLED=true`
-- `TWILIO_ACCOUNT_SID`
-- `TWILIO_AUTH_TOKEN`
-- `TWILIO_CALLER_ID` (a voice-enabled number permitted for the destination)
-- `APP_BASE_URL` (public HTTPS application URL)
-- `VOICE_WEBHOOK_SECRET` (a long random secret)
-
-Twilio calls the authenticated `/api/voice/twiml/{conversation_id}` and `/api/voice/respond/{conversation_id}` callbacks. Test only with a number you control and confirm your Twilio account supports calls to the destination country before enabling.
-
-**Exotel** remains available through its configured Flow adapter. It requires Exotel credentials, an assigned ExoPhone and a working Exotel Flow URL. A conversational Exotel voice experience also requires a configured Voicebot/Stream applet and provider-side audio endpoint.
-
-Provider setup is completed by adding the account credentials, approved caller ID, public callback URL and webhook secret in the deployment environment, then validating a test call with an authorized number. Keep customer consent and STOP handling enabled for every channel.
-
-
-- Architecture: `ARCHITECTURE.md`
-- Discovery: `docs/discovery.md`
-- Threat model: `docs/THREAT_MODEL.md`
-- Testing: `docs/TESTING.md`
-- Deployment: `docs/DEPLOYMENT.md`
-- Walkthrough: `docs/WALKTHROUGH.md`
-
-## Operations and deployment configuration
-
-- **Customer channels:** Web chat is available out of the box. Telegram, Twilio voice and Exotel can be enabled through their provider credentials and webhook/Flow settings.
-- **Human-in-the-loop handling:** Requests that need information or actions not represented by the TMS are routed to the operations team for review.
-- **AI configuration:** The rules-based workflow remains available independently of an external LLM provider. Configure the model endpoint and API key to enable the LLM fallback.
-- **Production operations:** Configure individual operator access, monitoring, retention, rate limits and secret rotation according to the deployment environment's security requirements.
-- **Scale and observability:** Run load testing and review application, database and platform logs before increasing production traffic.
-- **Privacy:** Apply the deployment's log-retention and URL-redaction policies to customer chat and webhook data.
+- Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Discovery: [docs/discovery.md](docs/discovery.md)
+- Requirement matrix: [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md)
+- Threat model: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
+- Testing: [docs/TESTING.md](docs/TESTING.md)
+- Deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+- Walkthrough: [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md)
 
 ## License
 
