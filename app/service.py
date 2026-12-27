@@ -12,6 +12,7 @@ from .config import brand_config, env, now
 from .security import digest, logger, tenant_id
 from .store import Conflict, Store
 from .tms import TMSClient, TMSError
+from .voice import place_no_reply_call
 
 _store: Store | None = None
 _locks: WeakValueDictionary = WeakValueDictionary()
@@ -167,6 +168,18 @@ async def tick(verify_limit: int = 5) -> dict:
                         done["reminded"] += 1
                         continue
                     else:
+                        # Claim the single attempt before invoking the provider so
+                        # overlapping scheduler runs cannot place duplicate calls.
+                        if not c.get("voice_call_attempted") and c["state"] != "opted_out":
+                            c["voice_call_attempted"] = True
+                            c["voice_call_status"] = "pending"
+                            version = s.update("conv", tenant, cid, c, version)
+                            result = await place_no_reply_call(c)
+                            c["voice_call_status"] = result["status"]
+                            s.event(tenant, c["awb"], "voice_call_" + result["status"],
+                                    provider=result.get("provider", "none"),
+                                    reason=result.get("reason", ""))
+                            version = load(cid)[2]
                         c.update(state="human", needs_human=True, pending=None)
                         s.event(tenant, c["awb"], "handoff_to_ops", why="no_reply_after_reminder")
                         done["handed_off"] += 1
