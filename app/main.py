@@ -250,7 +250,7 @@ async def database_roundtrip(op: dict = Depends(operator)):
         found = s.get("diagnostic", tenant, probe_id)
         if not found or found[0] != payload:
             raise HTTPException(503, "Database read-back did not match")
-        return {"status": "ok", "write": True, "read_back": True, "cleanup": "pending"}
+        return {"status": "ok", "write": True, "read_back": True, "cleanup": "attempted"}
     finally:
         s.delete("diagnostic", tenant, probe_id)
 
