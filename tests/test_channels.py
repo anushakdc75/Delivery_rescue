@@ -31,6 +31,11 @@ def enable_whatsapp(monkeypatch):
     monkeypatch.setenv("WHATSAPP_VERIFY_TOKEN", "verify-token")
     monkeypatch.setattr(main_module, "whatsapp_enabled", lambda: True)
 
+    async def no_external_template_send(*args, **kwargs):
+        return {"status": "queued", "provider": "whatsapp", "message_id": "wamid.template-test"}
+
+    monkeypatch.setattr(main_module.service, "send_template_invitation", no_external_template_send)
+
 
 def test_whatsapp_webhook_rejects_invalid_signature(env, monkeypatch):
     enable_whatsapp(monkeypatch)
