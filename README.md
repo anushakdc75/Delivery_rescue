@@ -64,7 +64,7 @@ Important: the underlying 300-case dataset is not included in this repository. T
 - Live TMS sandbox integration has not yet been verified.
 - Production deployment has not yet been completed.
 - PostgreSQL production configuration still needs verification.
-- The customer interface is web chat only; WhatsApp, SMS and voice are not implemented.
+- Customer messaging is web chat only; WhatsApp and SMS are not implemented. A mock-only no-reply voice-call hook is available for deterministic testing (`VOICE_MOCK_ENABLED=true`). Live Exotel voice-bot calling is not implemented; it requires a deployed bidirectional WebSocket voice endpoint. Keep `EXOTEL_ENABLED=false`.
 - Reminder delivery depends on scheduled polling or webhook execution.
 - Brand tone configuration is not fully applied.
 - Real LLM API behaviour and cost per rescued shipment are unverified.
