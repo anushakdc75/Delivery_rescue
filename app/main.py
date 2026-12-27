@@ -480,7 +480,6 @@ def voice_language(c: dict) -> str:
     return {"hi": "hi-IN", "ta": "ta-IN", "hinglish": "hi-IN"}.get(c.get("language"), "en-IN")
 
 def voice_gather_xml(cid: str, c: dict, spoken: list[str] | None = None) -> str:
-    secret = env("VOICE_WEBHOOK_SECRET")
     action = f"{env('APP_BASE_URL').rstrip('/')}/api/voice/respond/{cid}"
     parts = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<Response>"]
     for line in (spoken or []):
