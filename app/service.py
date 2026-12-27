@@ -1,4 +1,4 @@
-"""Conversation lifecycle: create, message, remind, verify delivery, ingest."""
+"""Conversation lifecycle: create, message, remind, verify delivery, ingest and voice handoff."""
 from __future__ import annotations
 
 import asyncio
