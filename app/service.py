@@ -106,7 +106,7 @@ async def create(key: str, ndr: dict) -> tuple[dict, list[str]]:
         s.put("whatsapp_contact", "", digest(normalize_phone(c["customer_phone"]), "whatsapp"), {"cid": cid, "tenant": tenant})
     s.event(tenant, awb, "conversation_started" if first else "suppressed_opted_out",
             reason=c["reason"], conversation=cid)
-    if first and c.get("customer_phone") and sms_enabled() and not s.get("optout", tenant, contact):
+    if first and c.get("customer_phone") and sms_enabled() and not whatsapp_enabled() and not s.get("optout", tenant, contact):
         c["sms_invitation_status"] = "pending"
         _, c, version = load(cid)
         s.update("conv", tenant, cid, c, version)
